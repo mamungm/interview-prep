@@ -1,11 +1,13 @@
-# My Docs
+# Interview Prep
 
-Welcome. This site is built from Markdown files with executable code cells.
+Interview preparation resources for software engineers.
 
 ```{toctree}
-:maxdepth: 2
+:maxdepth: 5
 :numbered:
 
+chapter_java/index
+chapter_system_design/index
 chapter_intro/index
 chapter_guide/index
 ```
