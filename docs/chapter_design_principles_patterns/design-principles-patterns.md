@@ -11,8 +11,8 @@ kernelspec:
 
 # SOLID Principles
 
-The `SOLID` principles are five object-oriented design guidelines promoted by
-Robert C. Martin to help developers write maintainable, scalable, and loosely coupled
+The `SOLID` principles are five object-oriented design guidelines, popularized by
+Robert C. Martin, that help developers build maintainable, scalable, and loosely coupled
 software. `SOLID` is an acronym for the following five object-oriented design (OOD) principles:
 
 1. S - Single-responsibility Principle
@@ -23,19 +23,19 @@ software. `SOLID` is an acronym for the following five object-oriented design (O
 
 ## S - Single-responsibility Principle
 
-**Single-responsibility Principle (SRP)** states:
-> A class should have one and only one reason to change, meaning that it should perform only one job.
+The **Single-responsibility Principle (SRP)** states:
+> A class should have one, and only one, reason to change, meaning that it should have only one job.
 
-For example, consider an application that takes a collection of shapes (circles and squares) and calculates the sum of their areas.
+For example, consider an application that accepts a collection of shapes (circles and squares) and calculates the sum of their areas.
 
-First, create the shape classes and use their constructors to set the required parameters.
+First, create the shape classes and use their constructors to initialize the required parameters.
 
-For a square, you need to know the `length` of a side:
+A square is defined by the `length` of its side:
 
 ```java
 class Square
 {
-    public double length;
+    private final double length;
 
     public Square(double length)
     {
@@ -48,12 +48,12 @@ class Square
 }
 ```
 
-For a circle, you need to know the `radius`:
+A circle is defined by its `radius`:
 
 ```java
 class Circle
 {
-    public double radius;
+    private final double radius;
 
     public Circle(double radius)
     {
@@ -66,11 +66,11 @@ class Circle
 }
 ```
 
-Next, create the `AreaCalculator` class, which contains the logic for summing the areas of all the provided shapes. The area of a square is its side length squared, and the area of a circle is pi multiplied by its radius squared.
+Next, create the `AreaCalculator` class, which contains the logic for summing the areas of all the supplied shapes. The area of a square is the square of its side length, and the area of a circle is pi multiplied by the square of its radius.
 
 ```java
 class AreaCalculator {
-    protected final List<Object> shapes;
+    private final List<Object> shapes;
 
     public AreaCalculator() {
         this(new ArrayList<>());
@@ -87,6 +87,8 @@ class AreaCalculator {
                 total += Math.pow(square.getLength(), 2);
             } else if (shape instanceof Circle circle) {
                 total += Math.PI * Math.pow(circle.getRadius(), 2);
+            } else{
+              throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");  
             }
         }
         return total;
@@ -98,7 +100,7 @@ class AreaCalculator {
 }
 ```
 
-To use the `AreaCalculator` class, instantiate it with a list of shapes and display the output.
+To use the `AreaCalculator` class, instantiate it with a list of shapes and display the result.
 
 The following example uses a collection of three shapes:
 
@@ -127,12 +129,12 @@ The program produces the following output:
 Sum of the areas of provided shapes: 73.56637061435917
 ```
 
-As designed above, the `AreaCalculator` class violates the Single Responsibility Principle (SRP) because it has two responsibilities:
+As designed above, the `AreaCalculator` class violates the Single-responsibility Principle because it has two responsibilities:
 
 1. **Calculation:** It calculates the areas of the shapes in its `sum()` method.
-2. **Presentation:** It formats the output (for example, as HTML, JSON, or plain text) in its `output()` method.
+2. **Presentation:** It formats the result in its `output()` method. Supporting additional formats, such as HTML or JSON, would require modifying this class.
 
-To apply SRP, move the output logic from the `output()` method into a separate class called `Outputter`:
+To apply SRP, move the presentation logic from the `output()` method into a separate class named `Outputter`:
 
 ```java
 class Outputter
@@ -152,9 +154,9 @@ class Outputter
 }
 ```
 
-Now, `AreaCalculator` and `Outputter` each have a single responsibility:
+The responsibilities are now divided between the two classes:
 1. `AreaCalculator` calculates the sum of the areas.
-2. `Outputter` prepares the output string.
+2. `Outputter` formats the result for presentation.
 
 The corresponding `main` method is shown below:
 
@@ -185,18 +187,18 @@ The program produces the following output:
 <p>Sum of the areas of provided shapes: 73.56637061435917</p>
 ```
 
-Even after this separation, the `sum()` method of `AreaCalculator` still has more than one responsibility:
+Even after this separation, the `sum()` method of `AreaCalculator` still handles more than one responsibility:
 1. It calculates the area of each shape.
-2. It iterates over the shapes and adds up their areas.
+2. It iterates over the shapes and totals their areas.
 
-To apply SRP further, add an `area()` method to both `Square` and `Circle`, so that each class calculates
-its own area.
+To apply SRP further, add an `area()` method to both `Square` and `Circle` so that each class is responsible for
+calculating its own area.
 
 The updated `Square` class:
 ```java
 class Square
 {
-    public double length;
+    private final double length;
 
     public Square(double length)
     {
@@ -217,7 +219,7 @@ The updated `Circle` class:
 ```java
 class Circle
 {
-    public double radius;
+    private final double radius;
 
     public Circle(double radius)
     {
@@ -238,7 +240,7 @@ The updated `AreaCalculator` class:
 
 ```java
 class AreaCalculator {
-    protected final List<Object> shapes;
+    private final List<Object> shapes;
 
     public AreaCalculator() {
         this(new ArrayList<>());
@@ -255,6 +257,8 @@ class AreaCalculator {
                 total += square.area();
             } else if (shape instanceof Circle circle) {
                 total += circle.area();
+            } else{
+              throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");  
             }
         }
         return total;
@@ -262,20 +266,20 @@ class AreaCalculator {
 }
 ```
 
-The rest of the code remains the same.
+The remainder of the code is unchanged.
 
 ## O - Open-Closed Principle
 
-**Open-closed Principle (OCP)** states:
-> Objects or entities should be open for extension but closed for modification.
+The **Open-closed Principle (OCP)** states:
+> Software entities should be open for extension but closed for modification.
 
-In other words, you should be able to extend the behavior of a class without modifying the class itself.
+In other words, it should be possible to extend the behavior of a class without modifying its existing source code.
 
-Let's revisit the `AreaCalculator` class from the previous section, after applying SRP, and focus on its `sum()` method:
+Consider the `AreaCalculator` class from the previous section, after SRP has been applied, with particular attention to its `sum()` method:
 
 ```java
 class AreaCalculator {
-    protected final List<Object> shapes;
+    private final List<Object> shapes;
 
     public AreaCalculator() {
         this(new ArrayList<>());
@@ -299,12 +303,12 @@ class AreaCalculator {
 }
 ```
 
-Suppose a user wants to calculate the sum of the areas of additional shapes, such as triangles, pentagons, and hexagons. You would have to edit this class repeatedly and add more `if`/`else` blocks, which violates the Open-closed Principle.
+Suppose a user wants to include additional shapes, such as triangles, pentagons, and hexagons, in the total. Each new shape would require editing this class and adding another `if`/`else` branch, which violates the Open-closed Principle.
 
-Instead, we need to iterate over the shapes without using `if`/`else` statements to determine the type of each one.
-We can achieve this with a `Shape` interface, which allows us to treat all shapes uniformly.
+Instead, the calculator should iterate over the shapes without using `if`/`else` statements to determine the type of each one.
+A `Shape` interface makes this possible by allowing all shapes to be treated uniformly.
 
-Define an interface `Shape` with an interface function `area()`:
+Define a `Shape` interface that declares an `area()` method:
 
 ```java
 interface Shape{
@@ -312,12 +316,12 @@ interface Shape{
 }
 ```
 
-Then, make the `Square` class implement `Shape` and implement the `area()` function:
+Next, update the `Square` class to implement the `Shape` interface and its `area()` method:
 
 ```java
 class Square implements Shape
 {
-    public double length;
+    private final double length;
 
     public Square(double length)
     {
@@ -334,12 +338,12 @@ class Square implements Shape
 }
 ```
 
-Similarly, make the `Circle` class implement `Shape` and implement the `area()` function:
+Similarly, update the `Circle` class to implement the `Shape` interface and its `area()` method:
 
 ```java
 class Circle implements Shape
 {
-    public double radius;
+    private final double radius;
 
     public Circle(double radius)
     {
@@ -356,16 +360,16 @@ class Circle implements Shape
 }
 ```
 
-Modify the `AreaCalculator` class to work with different types of `Shape` objects:
+Modify the `AreaCalculator` class so that it works with any type of `Shape`:
 1. Change `List<Object>` to `List<Shape>`.
 2. Update the second constructor to accept a `List<Shape>`.
-3. Update the `for` loop in the `sum()` method to iterate over `Shape` objects instead of `Object` instances.
-4. Replace the `if`/`else` checks and individual area calls with a single statement, `total += shape.area()`. Java will
-dynamically invoke the appropriate `area()` method and return the calculated value.
+3. Update the `for` loop in the `sum()` method to iterate over `Shape` instances instead of `Object` instances.
+4. Replace the `if`/`else` checks and individual area calls with a single statement, `total += shape.area()`. Through
+dynamic dispatch, Java invokes the appropriate `area()` implementation at runtime.
 
 ```java
 class AreaCalculator {
-    protected final List<Shape> shapes;
+    private final List<Shape> shapes;
 
     public AreaCalculator() {
         this(new ArrayList<>());
@@ -385,7 +389,7 @@ class AreaCalculator {
 }
 ```
 
-In the `main` method, change `List<Object> shapes` to `List<Shape> shapes`:
+In the `main` method, change the type of `shapes` from `List<Object>` to `List<Shape>`:
 ```java
 public class OCPApplied {
     public static void main(String[] args) {
@@ -400,13 +404,13 @@ public class OCPApplied {
 }
 ```
 
-Now, to add a new type of shape, such as `Rectangle`, we only need to create a new class that implements `Shape` and
-implements its `area()` function. We no longer need to modify the `AreaCalculator` class.
+Adding a new type of shape, such as `Rectangle`, now requires only a new class that implements the `Shape` interface and
+its `area()` method. The `AreaCalculator` class no longer needs to be modified.
 
 ```java
 class Rectangle implements Shape {
-    public double length;
-    public double width;
+    private final double length;
+    private final double width;
 
     public Rectangle(double length, double width) {
         this.length = length;
@@ -419,7 +423,7 @@ class Rectangle implements Shape {
 }
 ```
 
-Then, add `new Rectangle(10, 20)` to the list of shapes in the `main` method:
+Then add `new Rectangle(10, 20)` to the list of shapes in the `main` method:
 ```java
 public class OCPApplied {
     public static void main(String[] args) {
@@ -445,16 +449,16 @@ With these changes, the design satisfies the Open-closed Principle.
 
 ## L - Liskov Substitution Principle
 
-**Liskov Substitution Principle** states:
-> Every subclass or derived class should be substitutable for their base or parent class.
+The **Liskov Substitution Principle (LSP)** states:
+> Every subclass or derived class should be substitutable for its base or parent class without breaking the correctness of the program.
 
-The `Shape` interface promises that every subclass can return an area. But let's say we have a Line class 
-that `implements` Shape. A line has no area, so it cannot implement the `area()` method. This violates the 
-Liskov Substitution Principle because the `Line` class cannot be substituted for the `Shape` class.
+The `Shape` interface promises that every implementing class can return an area. Now suppose a `Line` class
+implements `Shape`. A line has no area, so it cannot provide a meaningful implementation of the `area()` method. This violates the
+Liskov Substitution Principle because a `Line` object cannot safely be used wherever a `Shape` is expected.
 
 ```java
 class Line implements Shape {
-    public double length;
+    private final double length;
 
     public Line(double length) {
         this.length = length;
@@ -466,8 +470,8 @@ class Line implements Shape {
     }
 }
 ```
-This compiles, but calculator.sum() crashes as soon as the list contains a `Line`. So `Line` is not a valid substitute for `Shape`.
-Now running main with a `Line` object will throw an exception:
+This code compiles, but `calculator.sum()` fails at runtime as soon as the list contains a `Line`. Therefore, `Line` is not a valid substitute for `Shape`.
+Running the following `main` method with a `Line` object throws an exception:
 
 ```java
 public class LSPNotApplied {
@@ -483,7 +487,7 @@ public class LSPNotApplied {
 }
 ```
 
-Generates output
+The program produces the following output:
 
 ```text
 Exception in thread "main" java.lang.UnsupportedOperationException: A line has no area
@@ -492,7 +496,7 @@ Exception in thread "main" java.lang.UnsupportedOperationException: A line has n
 	at com.dpp.solid.lsp.lsp_not_applied.LSPNotApplied.main(LSPNotApplied.java:113)
 ```
 
-The fix is to create a new interface called `ShapeWithArea` that extends `Shape` and adds the `area()` method. 
+The solution is to remove the `area()` method from `Shape` and declare it in a new interface, `ShapeWithArea`, which extends `Shape`:
 ```java
 interface Shape{
 }
@@ -501,13 +505,74 @@ interface ShapeWithArea extends Shape{
     double area();
 }
 ```
-Then, only shapes that have an area(`Rectangle`, `Circle`, `Square`) will extend `ShapeWithArea` and `Line` will implement `Shape`. 
-The `AreaCalculator` class will then only accept a list of `ShapeWithArea` objects, ensuring that all 
-shapes in the list have an area and can be substituted for the `ShapeWithArea` interface.
+Only shapes that have an area (`Rectangle`, `Circle`, and `Square`) implement `ShapeWithArea`, while `Line` implements only `Shape`.
+
+```java
+class Line implements Shape {
+    private final double length;
+
+    public Line(double length) {
+        this.length = length;
+    }
+}
+
+class Rectangle implements ShapeWithArea {
+    private final double length;
+    private final double width;
+
+    public Rectangle(double length, double width) {
+        this.length = length;
+        this.width = width;
+    }
+
+    public double area(){
+        return this.length * this.width;
+    }
+}
+
+class Square implements ShapeWithArea
+{
+    private final double length;
+
+    public Square(double length)
+    {
+        this.length = length;
+    }
+
+    public double getLength() {
+        return this.length;
+    }
+
+    public double area(){
+        return Math.pow(this.length, 2);
+    }
+}
+
+class Circle implements ShapeWithArea
+{
+    private final double radius;
+
+    public Circle(double radius)
+    {
+        this.radius = radius;
+    }
+
+    public double getRadius() {
+        return this.radius;
+    }
+
+    public double area(){
+        return Math.PI * Math.pow(this.radius, 2);
+    }
+}
+```
+
+The `AreaCalculator` class accepts only a list of `ShapeWithArea` objects, which guarantees that every
+shape in the list has an area and can safely be substituted wherever a `ShapeWithArea` is expected.
 
 ```java
 class AreaCalculator {
-    protected final List<ShapeWithArea> shapes;
+    private final List<ShapeWithArea> shapes;
 
     public AreaCalculator() {
         this(new ArrayList<>());
@@ -527,7 +592,7 @@ class AreaCalculator {
 }
 ```
 
-And the `main` method will now only create shapes that have an area:
+The `main` method now passes only shapes that have an area:
 
 ```java
 public class LSPApplied {
@@ -543,15 +608,282 @@ public class LSPApplied {
 }
 ```
 
-That satisfies the Liskov substitution principle.
+This design satisfies the Liskov Substitution Principle.
 
 ## I - Interface Segregation Principle
 
-**Interface Segregation Principle** states:
-> A client should never be forced to implement an interface that it doesn’t use, or clients shouldn’t be forced to depend on methods they do not use.
+The **Interface Segregation Principle (ISP)** states:
+> A client should never be forced to implement an interface that it does not use, nor to depend on methods that it does not use.
 
-This principle emphasizes that large, general-purpose interfaces should be broken down into smaller, more specific ones. This way, client classes only need to know about the methods that are relevant to them.
+This principle emphasizes that large, general-purpose interfaces should be divided into smaller, more specific ones, so that client classes need to know only about the methods relevant to them.
 
-Continuing from the previous `ShapeInterface` example, let’s consider a scenario where you need to support new three-dimensional shapes of `Cuboid` and `Spheroid`, and these shapes will need to also calculate both `area` and `volume`.
+Consider a scenario in which the application must support two new three-dimensional shapes, `Cuboid` and `Spheroid`, each of which needs to calculate both its surface area and its volume.
 
-Let’s consider what would happen if you were to modify the `ShapeInterface` to add another contract:
+One approach is to update the `Shape` interface so that it declares two methods, `area()` and `volume()`:
+
+```java
+interface Shape {
+    double area();
+    double volume();
+}
+```
+
+This violates the Interface Segregation Principle: the `Circle`, `Square`, and `Rectangle` classes have no volume, yet they are forced to implement a method that they do not use.
+
+```java
+class Square implements Shape {
+    private final double length;
+
+    public Square(double length)
+    {
+        this.length = length;
+    }
+
+    public double getLength() {
+        return this.length;
+    }
+
+    public double area(){
+        return Math.pow(this.length, 2);
+    }
+
+    @Override
+    public double volume() {
+        return 0;
+    }
+}
+
+class Circle implements Shape {
+    private final double radius;
+
+    public Circle(double radius)
+    {
+        this.radius = radius;
+    }
+
+    public double getRadius() {
+        return this.radius;
+    }
+
+    public double area(){
+        return Math.PI * Math.pow(this.radius, 2);
+    }
+
+    @Override
+    public double volume() {
+        return 0;
+    }
+}
+```
+
+Instead of relying on one large, monolithic interface, create separate, more granular interfaces that each define a specific capability:
+
+```java
+interface Shape{
+}
+
+interface ShapeWithArea extends Shape {
+    double area();
+}
+
+interface ShapeWithVolume extends Shape {
+    double volume();
+}
+```
+
+Here, `Shape` is the base interface and can be implemented directly by shapes with neither area nor volume. `ShapeWithArea` is for shapes that have an area, and `ShapeWithVolume` is for shapes that have a volume.
+
+The `Square` and `Circle` classes implement `ShapeWithArea`:
+```java
+class Square implements ShapeWithArea {
+    private final double length;
+
+    public Square(double length)
+    {
+        this.length = length;
+    }
+
+    public double getLength() {
+        return this.length;
+    }
+
+    public double area(){
+        return Math.pow(this.length, 2);
+    }
+}
+
+class Circle implements ShapeWithArea {
+    private final double radius;
+
+    public Circle(double radius)
+    {
+        this.radius = radius;
+    }
+
+    public double getRadius() {
+        return this.radius;
+    }
+
+    public double area(){
+        return Math.PI * Math.pow(this.radius, 2);
+    }
+}
+```
+
+The `Cuboid` and `Spheroid` classes implement both `ShapeWithArea` and `ShapeWithVolume`:
+
+```java
+class Cuboid implements ShapeWithArea, ShapeWithVolume {
+    private final double length;
+    private final double width;
+    private final double height;
+
+    public Cuboid(double length, double width, double height) {
+        this.length = length;
+        this.width = width;
+        this.height = height;
+    }
+
+    public double getLength() {
+        return this.length;
+    }
+
+    public double getWidth() {
+        return this.width;
+    }
+
+    public double getHeight() {
+        return this.height;
+    }
+
+    @Override
+    public double area() {
+        return 2 * (length * width + width * height + height * length); // surface area
+    }
+
+    @Override
+    public double volume() {
+        return length * width * height;
+    }
+}
+
+class Spheroid implements ShapeWithArea, ShapeWithVolume {
+    private final double radius;
+
+    public Spheroid(double radius)
+    {
+        this.radius = radius;
+    }
+
+    public double getRadius() {
+        return this.radius;
+    }
+
+    @Override
+    public double area() {
+        return 4 * Math.PI * Math.pow(this.radius, 2); // surface area
+    }
+
+    @Override
+    public double volume() {
+        return (4.0 / 3.0) * Math.PI * Math.pow(this.radius, 3);
+    }
+}
+```
+The `AreaCalculator` class accepts only a list of `ShapeWithArea` objects, which guarantees that every
+shape in the list has an area. Its `sum()` method calculates their total area.
+
+```java
+class AreaCalculator {
+    private final List<ShapeWithArea> shapes;
+
+    public AreaCalculator() {
+        this(new ArrayList<>());
+    }
+
+    public AreaCalculator(List<ShapeWithArea> shapes) {
+        this.shapes = shapes;
+    }
+
+    public double sum() {
+        double total = 0;
+        for (ShapeWithArea shape : shapes) {
+            total += shape.area();
+        }
+        return total;
+    }
+}
+```
+
+Similarly, a new `VolumeCalculator` class accepts only a list of `ShapeWithVolume` objects, which guarantees that every
+shape in the list has a volume. Its `sum()` method calculates their total volume.
+
+```java
+class VolumeCalculator {
+    private final List<ShapeWithVolume> shapes;
+
+    public VolumeCalculator() {
+        this(new ArrayList<>());
+    }
+
+    public VolumeCalculator(List<ShapeWithVolume> shapes) {
+        this.shapes = shapes;
+    }
+
+    public double sum() {
+        double total = 0;
+        for (ShapeWithVolume shape : shapes) {
+            total += shape.volume();
+        }
+        return total;
+    }
+}
+```
+
+Next, modify the `Outputter` class to accept both the area and volume totals and format them accordingly:
+
+```java
+class Outputter
+{
+    public String json(double aValue, double vValue) {
+        return "{\"area sum\":" + aValue + ",\"volume sum\":" + vValue + "}";
+    }
+
+    public String html(double aValue, double vValue) {
+        return String.join("",
+                "<p>",
+                "Sum of the areas of provided shapes: ",
+                String.valueOf(aValue),
+                "</p>\n",
+                "<p>",
+                "Sum of the volume of provided shapes: ",
+                String.valueOf(vValue),
+                "</p>"
+        );
+    }
+}
+```
+
+The `main` method now creates one list of shapes with an area and another of shapes with a volume.
+It uses the `AreaCalculator` and `VolumeCalculator` classes to calculate the total area and total volume,
+respectively, and the updated `Outputter` class formats the results.
+
+```java
+public class ISPApplied {
+    public static void main(String[] args) {
+        List<ShapeWithArea> aShapes = List.of(new Circle(2), new Square(5), new Square(6));
+        List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), new Spheroid(5));
+        AreaCalculator aCalculator = new AreaCalculator(aShapes);
+        VolumeCalculator vCalculator = new VolumeCalculator(vShapes);
+        double aSum = aCalculator.sum();
+        double vSum = vCalculator.sum();
+        Outputter output = new Outputter();
+
+        System.out.println(output.json(aSum, vSum));
+        System.out.println(output.html(aSum, vSum));
+    }
+}
+```
+
+This approach ensures that clients are not forced to depend on interfaces, or methods within interfaces,
+that they do not use, which leads to cleaner and more cohesive code.
