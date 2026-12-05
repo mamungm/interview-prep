@@ -617,7 +617,7 @@ The **Interface Segregation Principle (ISP)** states:
 
 This principle emphasizes that large, general-purpose interfaces should be divided into smaller, more specific ones, so that client classes need to know only about the methods relevant to them.
 
-Consider a scenario in which the application must support two new three-dimensional shapes, `Cuboid` and `Spheroid`, each of which needs to calculate both its surface area and its volume.
+Consider a scenario in which the application must support two new three-dimensional shapes, `Cuboid` and `Sphere`, each of which needs to calculate both its surface area and its volume.
 
 One approach is to update the `Shape` interface so that it declares two methods, `area()` and `volume()`:
 
@@ -730,7 +730,7 @@ class Circle implements ShapeWithArea {
 }
 ```
 
-The `Cuboid` and `Spheroid` classes implement both `ShapeWithArea` and `ShapeWithVolume`:
+The `Cuboid` and `Sphere` classes implement both `ShapeWithArea` and `ShapeWithVolume`:
 
 ```java
 class Cuboid implements ShapeWithArea, ShapeWithVolume {
@@ -767,10 +767,10 @@ class Cuboid implements ShapeWithArea, ShapeWithVolume {
     }
 }
 
-class Spheroid implements ShapeWithArea, ShapeWithVolume {
+class Sphere implements ShapeWithArea, ShapeWithVolume {
     private final double radius;
 
-    public Spheroid(double radius)
+    public Sphere(double radius)
     {
         this.radius = radius;
     }
@@ -856,7 +856,7 @@ class Outputter
                 String.valueOf(aValue),
                 "</p>\n",
                 "<p>",
-                "Sum of the volume of provided shapes: ",
+                "Sum of the volumes of provided shapes: ",
                 String.valueOf(vValue),
                 "</p>"
         );
@@ -872,7 +872,7 @@ respectively, and the updated `Outputter` class formats the results.
 public class ISPApplied {
     public static void main(String[] args) {
         List<ShapeWithArea> aShapes = List.of(new Circle(2), new Square(5), new Square(6));
-        List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), new Spheroid(5));
+        List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), new Sphere(5));
         AreaCalculator aCalculator = new AreaCalculator(aShapes);
         VolumeCalculator vCalculator = new VolumeCalculator(vShapes);
         double aSum = aCalculator.sum();
