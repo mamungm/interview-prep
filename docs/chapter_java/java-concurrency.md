@@ -435,7 +435,7 @@ An object is immutable if:
 2. All its fields are `final` and
 3. It is properly constructed (the `this` reference does not escape during construction).
 
-#### Immutable Class Built Out of Mutable Underlying Objects.
+### Immutable Class Built Out of Mutable Underlying Objects.
 ```java
 @Immutable
 public final class ThreeStooges {

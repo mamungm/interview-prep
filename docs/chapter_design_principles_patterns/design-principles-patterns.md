@@ -628,7 +628,7 @@ interface Shape {
 }
 ```
 
-This violates the Interface Segregation Principle: the `Circle`, `Square`, and `Rectangle` classes have no volume, yet they are forced to implement a method that they do not use.
+This violates the Interface Segregation Principle: the `Square` and `Circle` classes have no volume, yet they are forced to implement a method that they do not use.
 
 ```java
 class Square implements Shape {
@@ -887,3 +887,218 @@ public class ISPApplied {
 
 This approach ensures that clients are not forced to depend on interfaces, or methods within interfaces,
 that they do not use, which leads to cleaner and more cohesive code.
+
+## D - Dependency Inversion Principle
+
+The **Dependency Inversion Principle (DIP)** states:
+> Entities must depend on abstractions, not on concretions. The high-level module must not depend on the low-level module; both should depend on abstractions.
+
+This principle promotes loose coupling.
+
+Consider a high-level class that produces a report, `ReportGenerator`, which depends directly on three low-level classes: `AreaCalculator`, `VolumeCalculator`, and `Outputter`.
+
+```java
+class ReportGenerator {
+    private final AreaCalculator aCalculator;
+    private final VolumeCalculator vCalculator;
+    private final Outputter outputter;
+
+    public ReportGenerator(AreaCalculator aCalculator, VolumeCalculator vCalculator, Outputter outputter) {
+        this.aCalculator = aCalculator;
+        this.vCalculator = vCalculator;
+        this.outputter = outputter;
+    }
+
+    public String generateHtml() {
+        return outputter.html(aCalculator.sum(), vCalculator.sum());
+    }
+}
+
+public class DIPNotApplied {
+    public static void main(String[] args) {
+        List<ShapeWithArea> aShapes = List.of(new Circle(2), new Square(5), new Square(6));
+        List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), new Sphere(5));
+        AreaCalculator aCalculator = new AreaCalculator(aShapes);
+        VolumeCalculator vCalculator = new VolumeCalculator(vShapes);
+        ReportGenerator reportGenerator = new ReportGenerator(aCalculator, vCalculator, new Outputter());
+
+        System.out.println(reportGenerator.generateHtml());
+    }
+}
+```
+
+This design uses the concrete `Outputter` class from the ISP section. Because `ReportGenerator` is tied to specific classes and to the `html()` method, switching to another format, such as JSON, requires modifying `ReportGenerator`.
+
+To fix this, we make the code depend on abstractions instead of concrete classes. Create two interfaces, `SumCalculator` and `Outputter`, which declare the `sum()` and `format()` methods, respectively:
+
+```java
+interface SumCalculator {
+    double sum();
+}
+
+interface Outputter {
+    String format(double aValue, double vValue);
+}
+```
+
+Both calculators implement `SumCalculator`:
+```java
+class AreaCalculator implements SumCalculator {
+    private final List<ShapeWithArea> shapes;
+
+    public AreaCalculator(List<ShapeWithArea> shapes) {
+        this.shapes = shapes;
+    }
+
+    @Override
+    public double sum() {
+        double total = 0;
+        for (ShapeWithArea shape : shapes) {
+            total += shape.area();
+        }
+        return total;
+    }
+}
+
+class VolumeCalculator implements SumCalculator {
+    private final List<ShapeWithVolume> shapes;
+
+    public VolumeCalculator(List<ShapeWithVolume> shapes) {
+        this.shapes = shapes;
+    }
+
+    @Override
+    public double sum() {
+        double total = 0;
+        for (ShapeWithVolume shape : shapes) {
+            total += shape.volume();
+        }
+        return total;
+    }
+}
+```
+
+Each output format has its own class that implements `Outputter`:
+```java
+class JsonOutputter implements Outputter {
+    @Override
+    public String format(double aValue, double vValue) {
+        return "{\"area sum\":" + aValue + ",\"volume sum\":" + vValue + "}";
+    }
+}
+
+class HtmlOutputter implements Outputter {
+    @Override
+    public String format(double aValue, double vValue) {
+        return String.join("",
+                "<p>",
+                "Sum of the areas of provided shapes: ",
+                String.valueOf(aValue),
+                "</p>\n",
+                "<p>",
+                "Sum of the volumes of provided shapes: ",
+                String.valueOf(vValue),
+                "</p>"
+        );
+    }
+}
+```
+
+The high-level `ReportGenerator` class now receives all of its dependencies through its constructor:
+
+```java
+class ReportGenerator {
+    private final SumCalculator aCalculator;
+    private final SumCalculator vCalculator;
+    private final Outputter outputter;
+
+    public ReportGenerator(SumCalculator aCalculator, SumCalculator vCalculator, Outputter outputter) {
+        this.aCalculator = aCalculator;
+        this.vCalculator = vCalculator;
+        this.outputter = outputter;
+    }
+
+    public String generate() {
+        return outputter.format(aCalculator.sum(), vCalculator.sum());
+    }
+}
+```
+
+The `main` method creates one `AreaCalculator` for the shapes with an area and one `VolumeCalculator` for the shapes
+with a volume. They calculate the total area and total volume, respectively, and each `Outputter` implementation
+formats the results.
+
+The `ReportGenerator` class now depends on the abstractions `SumCalculator` and `Outputter` rather than on the concrete classes `AreaCalculator`, `VolumeCalculator`, and `Outputter`. This provides greater flexibility and easier maintenance, as new calculators or output formats can be added without modifying `ReportGenerator`.
+
+```java
+public class DIPApplied {
+    public static void main(String[] args) {
+        SumCalculator areas = new AreaCalculator(
+                List.of(new Circle(2), new Square(5), new Square(6)));
+        SumCalculator volumes = new VolumeCalculator(
+                List.of(new Cuboid(2, 3, 4), new Sphere(5)));
+
+        System.out.println(new ReportGenerator(areas, volumes, new JsonOutputter()).generate());
+        System.out.println(new ReportGenerator(areas, volumes, new HtmlOutputter()).generate());
+    }
+}
+```
+
+The program produces the following output:
+
+```text
+{"area sum":73.56637061435917,"volume sum":547.5987755982989}
+<p>Sum of the areas of provided shapes: 73.56637061435917</p>
+<p>Sum of the volumes of provided shapes: 547.5987755982989</p>
+```
+
+`ReportGenerator` now works with any calculator or output format without modification. For example, to add XML support, you only need to write an `XMLOutputter` class:
+
+```java
+class XMLOutputter implements Outputter {
+    @Override
+    public String format(double aValue, double vValue) {
+        return String.join("\n",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+                "<result>",
+                "    <areaSum>" + aValue + "</areaSum>",
+                "    <volumeSum>" + vValue + "</volumeSum>",
+                "</result>"
+        );
+    }
+}
+```
+
+Then, use it in the `main` method:
+
+```java
+public class DIPApplied {
+    public static void main(String[] args) {
+        SumCalculator areas = new AreaCalculator(
+                List.of(new Circle(2), new Square(5), new Square(6)));
+        SumCalculator volumes = new VolumeCalculator(
+                List.of(new Cuboid(2, 3, 4), new Sphere(5)));
+
+        System.out.println(new ReportGenerator(areas, volumes, new JsonOutputter()).generate());
+        System.out.println("\n" + new ReportGenerator(areas, volumes, new HtmlOutputter()).generate());
+        System.out.println("\n" + new ReportGenerator(areas, volumes, new XMLOutputter()).generate());
+    }
+}
+```
+
+The program produces the following output:
+
+```text
+{"area sum":73.56637061435917,"volume sum":547.5987755982989}
+
+<p>Sum of the areas of provided shapes: 73.56637061435917</p>
+<p>Sum of the volumes of provided shapes: 547.5987755982989</p>
+
+<?xml version="1.0" encoding="UTF-8"?>
+<result>
+    <areaSum>73.56637061435917</areaSum>
+    <volumeSum>547.5987755982989</volumeSum>
+</result>
+```
+
+This design makes the system more flexible and easier to test (for example, by injecting a mock `Outputter`), and it adheres to both the Dependency Inversion Principle and the Open-closed Principle.
