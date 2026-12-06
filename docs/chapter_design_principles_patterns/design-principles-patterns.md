@@ -21,6 +21,10 @@ software. `SOLID` is an acronym for the following five object-oriented design (O
 4. I - Interface Segregation Principle
 5. D - Dependency Inversion Principle
 
+The examples in this chapter are written in Java 16 or later (they use `instanceof` pattern matching) and
+evolve step by step: each section starts from the code at the end of the previous one, unless stated otherwise.
+For brevity, `package` and `import` lines (such as `java.util.List`) are omitted from the class snippets.
+
 ## S - Single-responsibility Principle
 
 The **Single-responsibility Principle (SRP)** states:
@@ -72,10 +76,6 @@ Next, create the `AreaCalculator` class, which contains the logic for summing th
 class AreaCalculator {
     private final List<Object> shapes;
 
-    public AreaCalculator() {
-        this(new ArrayList<>());
-    }
-
     public AreaCalculator(List<Object> shapes) {
         this.shapes = shapes;
     }
@@ -84,11 +84,11 @@ class AreaCalculator {
         double total = 0;
         for (Object shape : shapes) {
             if (shape instanceof Square square) {
-                total += Math.pow(square.getLength(), 2);
+                total += square.getLength() * square.getLength();
             } else if (shape instanceof Circle circle) {
-                total += Math.PI * Math.pow(circle.getRadius(), 2);
-            } else{
-              throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");  
+                total += Math.PI * circle.getRadius() * circle.getRadius();
+            } else {
+                throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");
             }
         }
         return total;
@@ -111,7 +111,6 @@ The following example uses a collection of three shapes:
 ```java
 package com.dpp.solid.srp.srp_not_applied;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public class SRPNotApplied {
@@ -144,17 +143,13 @@ class Outputter
     }
 
     public String html(double value) {
-        return String.join("",
-                "<p>",
-                "Sum of the areas of provided shapes: ",
-                String.valueOf(value),
-                "</p>"
-        );
+        return "<p>Sum of the areas of provided shapes: " + value + "</p>";
     }
 }
 ```
 
 The responsibilities are now divided between the two classes:
+
 1. `AreaCalculator` calculates the sum of the areas.
 2. `Outputter` formats the result for presentation.
 
@@ -163,7 +158,6 @@ The corresponding `main` method is shown below:
 ```java
 package com.dpp.solid.srp.srp_applied;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public class SRPApplied {
@@ -181,13 +175,13 @@ public class SRPApplied {
 
 The program produces the following output:
 
-
 ```text
 {"sum":73.56637061435917}
 <p>Sum of the areas of provided shapes: 73.56637061435917</p>
 ```
 
 Even after this separation, the `sum()` method of `AreaCalculator` still handles more than one responsibility:
+
 1. It calculates the area of each shape.
 2. It iterates over the shapes and totals their areas.
 
@@ -195,6 +189,7 @@ To apply SRP further, add an `area()` method to both `Square` and `Circle` so th
 calculating its own area.
 
 The updated `Square` class:
+
 ```java
 class Square
 {
@@ -209,13 +204,14 @@ class Square
         return this.length;
     }
 
-    public double area(){
-        return Math.pow(this.length, 2);
+    public double area() {
+        return this.length * this.length;
     }
 }
 ```
 
 The updated `Circle` class:
+
 ```java
 class Circle
 {
@@ -230,8 +226,8 @@ class Circle
         return this.radius;
     }
 
-    public double area(){
-        return Math.PI * Math.pow(this.radius, 2);
+    public double area() {
+        return Math.PI * (this.radius * this.radius);
     }
 }
 ```
@@ -241,10 +237,6 @@ The updated `AreaCalculator` class:
 ```java
 class AreaCalculator {
     private final List<Object> shapes;
-
-    public AreaCalculator() {
-        this(new ArrayList<>());
-    }
 
     public AreaCalculator(List<Object> shapes) {
         this.shapes = shapes;
@@ -257,8 +249,8 @@ class AreaCalculator {
                 total += square.area();
             } else if (shape instanceof Circle circle) {
                 total += circle.area();
-            } else{
-              throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");  
+            } else {
+                throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");
             }
         }
         return total;
@@ -268,7 +260,7 @@ class AreaCalculator {
 
 The remainder of the code is unchanged.
 
-## O - Open-Closed Principle
+## O - Open-closed Principle
 
 The **Open-closed Principle (OCP)** states:
 > Software entities should be open for extension but closed for modification.
@@ -281,10 +273,6 @@ Consider the `AreaCalculator` class from the previous section, after SRP has bee
 class AreaCalculator {
     private final List<Object> shapes;
 
-    public AreaCalculator() {
-        this(new ArrayList<>());
-    }
-
     public AreaCalculator(List<Object> shapes) {
         this.shapes = shapes;
     }
@@ -296,6 +284,8 @@ class AreaCalculator {
                 total += square.area();
             } else if (shape instanceof Circle circle) {
                 total += circle.area();
+            } else {
+                throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");
             }
         }
         return total;
@@ -303,7 +293,7 @@ class AreaCalculator {
 }
 ```
 
-Suppose a user wants to include additional shapes, such as triangles, pentagons, and hexagons, in the total. Each new shape would require editing this class and adding another `if`/`else` branch, which violates the Open-closed Principle.
+Suppose a user wants to include additional shapes, such as triangles, pentagons, and hexagons, in the total. Each new shape would require editing this class and adding another `if`/`else` branch, which violates the Open-closed Principle. Until that edit is made, the `else` branch rejects the new shape at runtime.
 
 Instead, the calculator should iterate over the shapes without using `if`/`else` statements to determine the type of each one.
 A `Shape` interface makes this possible by allowing all shapes to be treated uniformly.
@@ -311,7 +301,7 @@ A `Shape` interface makes this possible by allowing all shapes to be treated uni
 Define a `Shape` interface that declares an `area()` method:
 
 ```java
-interface Shape{
+interface Shape {
     double area();
 }
 ```
@@ -332,8 +322,9 @@ class Square implements Shape
         return this.length;
     }
 
-    public double area(){
-        return Math.pow(this.length, 2);
+    @Override
+    public double area() {
+        return this.length * this.length;
     }
 }
 ```
@@ -354,15 +345,17 @@ class Circle implements Shape
         return this.radius;
     }
 
-    public double area(){
-        return Math.PI * Math.pow(this.radius, 2);
+    @Override
+    public double area() {
+        return Math.PI * (this.radius * this.radius);
     }
 }
 ```
 
 Modify the `AreaCalculator` class so that it works with any type of `Shape`:
+
 1. Change `List<Object>` to `List<Shape>`.
-2. Update the second constructor to accept a `List<Shape>`.
+2. Update the constructor to accept a `List<Shape>`.
 3. Update the `for` loop in the `sum()` method to iterate over `Shape` instances instead of `Object` instances.
 4. Replace the `if`/`else` checks and individual area calls with a single statement, `total += shape.area()`. Through
 dynamic dispatch, Java invokes the appropriate `area()` implementation at runtime.
@@ -370,10 +363,6 @@ dynamic dispatch, Java invokes the appropriate `area()` implementation at runtim
 ```java
 class AreaCalculator {
     private final List<Shape> shapes;
-
-    public AreaCalculator() {
-        this(new ArrayList<>());
-    }
 
     public AreaCalculator(List<Shape> shapes) {
         this.shapes = shapes;
@@ -390,6 +379,7 @@ class AreaCalculator {
 ```
 
 In the `main` method, change the type of `shapes` from `List<Object>` to `List<Shape>`:
+
 ```java
 public class OCPApplied {
     public static void main(String[] args) {
@@ -417,13 +407,23 @@ class Rectangle implements Shape {
         this.width = width;
     }
 
-    public double area(){
+    public double getLength() {
+        return this.length;
+    }
+
+    public double getWidth() {
+        return this.width;
+    }
+
+    @Override
+    public double area() {
         return this.length * this.width;
     }
 }
 ```
 
 Then add `new Rectangle(10, 20)` to the list of shapes in the `main` method:
+
 ```java
 public class OCPApplied {
     public static void main(String[] args) {
@@ -470,6 +470,7 @@ class Line implements Shape {
     }
 }
 ```
+
 This code compiles, but `calculator.sum()` fails at runtime as soon as the list contains a `Line`. Therefore, `Line` is not a valid substitute for `Shape`.
 Running the following `main` method with a `Line` object throws an exception:
 
@@ -487,7 +488,7 @@ public class LSPNotApplied {
 }
 ```
 
-The program produces the following output:
+The program produces output similar to the following (line numbers depend on how the classes are laid out in your files):
 
 ```text
 Exception in thread "main" java.lang.UnsupportedOperationException: A line has no area
@@ -496,15 +497,20 @@ Exception in thread "main" java.lang.UnsupportedOperationException: A line has n
 	at com.dpp.solid.lsp.lsp_not_applied.LSPNotApplied.main(LSPNotApplied.java:113)
 ```
 
-The solution is to remove the `area()` method from `Shape` and declare it in a new interface, `ShapeWithArea`, which extends `Shape`:
+The solution is to stop promising an area where there is none: remove the `area()` method from `Shape` and declare it in a new interface, `ShapeWithArea`, which extends `Shape`:
+
 ```java
-interface Shape{
+interface Shape {
 }
 
-interface ShapeWithArea extends Shape{
+interface ShapeWithArea extends Shape {
     double area();
 }
 ```
+
+`Shape` is now a marker interface that represents "any shape". It is deliberately empty in this example; in a real
+application it would hold the members that truly apply to every shape, such as `String name()`.
+
 Only shapes that have an area (`Rectangle`, `Circle`, and `Square`) implement `ShapeWithArea`, while `Line` implements only `Shape`.
 
 ```java
@@ -525,7 +531,16 @@ class Rectangle implements ShapeWithArea {
         this.width = width;
     }
 
-    public double area(){
+    public double getLength() {
+        return this.length;
+    }
+
+    public double getWidth() {
+        return this.width;
+    }
+
+    @Override
+    public double area() {
         return this.length * this.width;
     }
 }
@@ -543,8 +558,9 @@ class Square implements ShapeWithArea
         return this.length;
     }
 
-    public double area(){
-        return Math.pow(this.length, 2);
+    @Override
+    public double area() {
+        return this.length * this.length;
     }
 }
 
@@ -561,8 +577,9 @@ class Circle implements ShapeWithArea
         return this.radius;
     }
 
-    public double area(){
-        return Math.PI * Math.pow(this.radius, 2);
+    @Override
+    public double area() {
+        return Math.PI * (this.radius * this.radius);
     }
 }
 ```
@@ -573,10 +590,6 @@ shape in the list has an area and can safely be substituted wherever a `ShapeWit
 ```java
 class AreaCalculator {
     private final List<ShapeWithArea> shapes;
-
-    public AreaCalculator() {
-        this(new ArrayList<>());
-    }
 
     public AreaCalculator(List<ShapeWithArea> shapes) {
         this.shapes = shapes;
@@ -608,7 +621,18 @@ public class LSPApplied {
 }
 ```
 
+The program produces the following output:
+
+```text
+{"sum":273.5663706143592}
+<p>Sum of the areas of provided shapes: 273.5663706143592</p>
+```
+
 This design satisfies the Liskov Substitution Principle.
+
+```{note}
+Splitting an interface so that implementers are never forced to provide behavior they cannot honor is also the idea behind the next principle, the Interface Segregation Principle. Another classic LSP violation is a `Square` that extends a mutable `Rectangle` and breaks the expectation that width and height can be set independently.
+```
 
 ## I - Interface Segregation Principle
 
@@ -619,7 +643,7 @@ This principle emphasizes that large, general-purpose interfaces should be divid
 
 Consider a scenario in which the application must support two new three-dimensional shapes, `Cuboid` and `Sphere`, each of which needs to calculate both its surface area and its volume.
 
-One approach is to update the `Shape` interface so that it declares two methods, `area()` and `volume()`:
+One approach is to merge everything into a single `Shape` interface that declares two methods, `area()` and `volume()`:
 
 ```java
 interface Shape {
@@ -643,8 +667,9 @@ class Square implements Shape {
         return this.length;
     }
 
-    public double area(){
-        return Math.pow(this.length, 2);
+    @Override
+    public double area() {
+        return this.length * this.length;
     }
 
     @Override
@@ -665,8 +690,9 @@ class Circle implements Shape {
         return this.radius;
     }
 
-    public double area(){
-        return Math.PI * Math.pow(this.radius, 2);
+    @Override
+    public double area() {
+        return Math.PI * (this.radius * this.radius);
     }
 
     @Override
@@ -676,10 +702,10 @@ class Circle implements Shape {
 }
 ```
 
-Instead of relying on one large, monolithic interface, create separate, more granular interfaces that each define a specific capability:
+Instead of relying on one large, monolithic interface, keep the granular interfaces from the previous section and add one more, so that each defines a specific capability:
 
 ```java
-interface Shape{
+interface Shape {
 }
 
 interface ShapeWithArea extends Shape {
@@ -693,44 +719,9 @@ interface ShapeWithVolume extends Shape {
 
 Here, `Shape` is the base interface and can be implemented directly by shapes with neither area nor volume. `ShapeWithArea` is for shapes that have an area, and `ShapeWithVolume` is for shapes that have a volume.
 
-The `Square` and `Circle` classes implement `ShapeWithArea`:
-```java
-class Square implements ShapeWithArea {
-    private final double length;
+The `Square` and `Circle` classes implement only `ShapeWithArea`, exactly as in the previous section.
 
-    public Square(double length)
-    {
-        this.length = length;
-    }
-
-    public double getLength() {
-        return this.length;
-    }
-
-    public double area(){
-        return Math.pow(this.length, 2);
-    }
-}
-
-class Circle implements ShapeWithArea {
-    private final double radius;
-
-    public Circle(double radius)
-    {
-        this.radius = radius;
-    }
-
-    public double getRadius() {
-        return this.radius;
-    }
-
-    public double area(){
-        return Math.PI * Math.pow(this.radius, 2);
-    }
-}
-```
-
-The `Cuboid` and `Sphere` classes implement both `ShapeWithArea` and `ShapeWithVolume`:
+The `Cuboid` and `Sphere` classes implement both `ShapeWithArea` and `ShapeWithVolume`. For a three-dimensional shape, `area()` returns the surface area:
 
 ```java
 class Cuboid implements ShapeWithArea, ShapeWithVolume {
@@ -781,39 +772,18 @@ class Sphere implements ShapeWithArea, ShapeWithVolume {
 
     @Override
     public double area() {
-        return 4 * Math.PI * Math.pow(this.radius, 2); // surface area
+        return 4 * Math.PI * (this.radius * this.radius); // surface area
     }
 
     @Override
     public double volume() {
-        return (4.0 / 3.0) * Math.PI * Math.pow(this.radius, 3);
+        return (4.0 / 3.0) * Math.PI * (this.radius * this.radius * this.radius);
     }
 }
 ```
-The `AreaCalculator` class accepts only a list of `ShapeWithArea` objects, which guarantees that every
+
+The `AreaCalculator` class from the previous section is unchanged. It accepts only a list of `ShapeWithArea` objects, which guarantees that every
 shape in the list has an area. Its `sum()` method calculates their total area.
-
-```java
-class AreaCalculator {
-    private final List<ShapeWithArea> shapes;
-
-    public AreaCalculator() {
-        this(new ArrayList<>());
-    }
-
-    public AreaCalculator(List<ShapeWithArea> shapes) {
-        this.shapes = shapes;
-    }
-
-    public double sum() {
-        double total = 0;
-        for (ShapeWithArea shape : shapes) {
-            total += shape.area();
-        }
-        return total;
-    }
-}
-```
 
 Similarly, a new `VolumeCalculator` class accepts only a list of `ShapeWithVolume` objects, which guarantees that every
 shape in the list has a volume. Its `sum()` method calculates their total volume.
@@ -821,10 +791,6 @@ shape in the list has a volume. Its `sum()` method calculates their total volume
 ```java
 class VolumeCalculator {
     private final List<ShapeWithVolume> shapes;
-
-    public VolumeCalculator() {
-        this(new ArrayList<>());
-    }
 
     public VolumeCalculator(List<ShapeWithVolume> shapes) {
         this.shapes = shapes;
@@ -845,44 +811,46 @@ Next, modify the `Outputter` class to accept both the area and volume totals and
 ```java
 class Outputter
 {
-    public String json(double aValue, double vValue) {
-        return "{\"area sum\":" + aValue + ",\"volume sum\":" + vValue + "}";
+    public String json(double areaSum, double volumeSum) {
+        return "{\"areaSum\":" + areaSum + ",\"volumeSum\":" + volumeSum + "}";
     }
 
-    public String html(double aValue, double vValue) {
-        return String.join("",
-                "<p>",
-                "Sum of the areas of provided shapes: ",
-                String.valueOf(aValue),
-                "</p>\n",
-                "<p>",
-                "Sum of the volumes of provided shapes: ",
-                String.valueOf(vValue),
-                "</p>"
-        );
+    public String html(double areaSum, double volumeSum) {
+        return "<p>Sum of the areas of provided shapes: " + areaSum + "</p>\n"
+                + "<p>Sum of the volumes of provided shapes: " + volumeSum + "</p>";
     }
 }
 ```
 
 The `main` method now creates one list of shapes with an area and another of shapes with a volume.
+Because `Cuboid` and `Sphere` implement both interfaces, they can appear in both lists.
 It uses the `AreaCalculator` and `VolumeCalculator` classes to calculate the total area and total volume,
 respectively, and the updated `Outputter` class formats the results.
 
 ```java
 public class ISPApplied {
     public static void main(String[] args) {
-        List<ShapeWithArea> aShapes = List.of(new Circle(2), new Square(5), new Square(6));
+        List<ShapeWithArea> aShapes = List.of(
+                new Circle(2), new Square(5), new Square(6), new Cuboid(2, 3, 4), new Sphere(5));
         List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), new Sphere(5));
-        AreaCalculator aCalculator = new AreaCalculator(aShapes);
-        VolumeCalculator vCalculator = new VolumeCalculator(vShapes);
-        double aSum = aCalculator.sum();
-        double vSum = vCalculator.sum();
+        AreaCalculator areaCalculator = new AreaCalculator(aShapes);
+        VolumeCalculator volumeCalculator = new VolumeCalculator(vShapes);
+        double areaSum = areaCalculator.sum();
+        double volumeSum = volumeCalculator.sum();
         Outputter output = new Outputter();
 
-        System.out.println(output.json(aSum, vSum));
-        System.out.println(output.html(aSum, vSum));
+        System.out.println(output.json(areaSum, volumeSum));
+        System.out.println(output.html(areaSum, volumeSum));
     }
 }
+```
+
+The program produces the following output:
+
+```text
+{"areaSum":439.7256359733385,"volumeSum":547.5987755982989}
+<p>Sum of the areas of provided shapes: 439.7256359733385</p>
+<p>Sum of the volumes of provided shapes: 547.5987755982989</p>
 ```
 
 This approach ensures that clients are not forced to depend on interfaces, or methods within interfaces,
@@ -899,18 +867,18 @@ Consider a high-level class that produces a report, `ReportGenerator`, which dep
 
 ```java
 class ReportGenerator {
-    private final AreaCalculator aCalculator;
-    private final VolumeCalculator vCalculator;
+    private final AreaCalculator areaCalculator;
+    private final VolumeCalculator volumeCalculator;
     private final Outputter outputter;
 
-    public ReportGenerator(AreaCalculator aCalculator, VolumeCalculator vCalculator, Outputter outputter) {
-        this.aCalculator = aCalculator;
-        this.vCalculator = vCalculator;
+    public ReportGenerator(AreaCalculator areaCalculator, VolumeCalculator volumeCalculator, Outputter outputter) {
+        this.areaCalculator = areaCalculator;
+        this.volumeCalculator = volumeCalculator;
         this.outputter = outputter;
     }
 
     public String generateHtml() {
-        return outputter.html(aCalculator.sum(), vCalculator.sum());
+        return outputter.html(areaCalculator.sum(), volumeCalculator.sum());
     }
 }
 
@@ -918,9 +886,9 @@ public class DIPNotApplied {
     public static void main(String[] args) {
         List<ShapeWithArea> aShapes = List.of(new Circle(2), new Square(5), new Square(6));
         List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), new Sphere(5));
-        AreaCalculator aCalculator = new AreaCalculator(aShapes);
-        VolumeCalculator vCalculator = new VolumeCalculator(vShapes);
-        ReportGenerator reportGenerator = new ReportGenerator(aCalculator, vCalculator, new Outputter());
+        AreaCalculator areaCalculator = new AreaCalculator(aShapes);
+        VolumeCalculator volumeCalculator = new VolumeCalculator(vShapes);
+        ReportGenerator reportGenerator = new ReportGenerator(areaCalculator, volumeCalculator, new Outputter());
 
         System.out.println(reportGenerator.generateHtml());
     }
@@ -929,7 +897,9 @@ public class DIPNotApplied {
 
 This design uses the concrete `Outputter` class from the ISP section. Because `ReportGenerator` is tied to specific classes and to the `html()` method, switching to another format, such as JSON, requires modifying `ReportGenerator`.
 
-To fix this, we make the code depend on abstractions instead of concrete classes. Create two interfaces, `SumCalculator` and `Outputter`, which declare the `sum()` and `format()` methods, respectively:
+The two-argument signature of `Outputter` is also a hidden dependency: it can only ever format exactly one area total and one volume total, and callers can easily swap the two arguments because both are plain `double` values. Adding a third metric would force changes to every class involved.
+
+To fix this, we make the code depend on abstractions instead of concrete classes. Create two interfaces, `SumCalculator` and `Outputter`. `SumCalculator` declares `sum()`, and `Outputter` declares `format()`, which accepts a named set of results. The `Outputter` interface replaces the `Outputter` class from the previous sections, so remove that class.
 
 ```java
 interface SumCalculator {
@@ -937,11 +907,12 @@ interface SumCalculator {
 }
 
 interface Outputter {
-    String format(double aValue, double vValue);
+    String format(Map<String, Double> results);
 }
 ```
 
 Both calculators implement `SumCalculator`:
+
 ```java
 class AreaCalculator implements SumCalculator {
     private final List<ShapeWithArea> shapes;
@@ -979,67 +950,63 @@ class VolumeCalculator implements SumCalculator {
 ```
 
 Each output format has its own class that implements `Outputter`:
+
 ```java
 class JsonOutputter implements Outputter {
     @Override
-    public String format(double aValue, double vValue) {
-        return "{\"area sum\":" + aValue + ",\"volume sum\":" + vValue + "}";
+    public String format(Map<String, Double> results) {
+        StringJoiner json = new StringJoiner(",", "{", "}");
+        results.forEach((name, value) -> json.add("\"" + name + "\":" + value));
+        return json.toString();
     }
 }
 
 class HtmlOutputter implements Outputter {
     @Override
-    public String format(double aValue, double vValue) {
-        return String.join("",
-                "<p>",
-                "Sum of the areas of provided shapes: ",
-                String.valueOf(aValue),
-                "</p>\n",
-                "<p>",
-                "Sum of the volumes of provided shapes: ",
-                String.valueOf(vValue),
-                "</p>"
-        );
+    public String format(Map<String, Double> results) {
+        StringJoiner html = new StringJoiner("\n");
+        results.forEach((name, value) -> html.add("<p>" + name + ": " + value + "</p>"));
+        return html.toString();
     }
 }
 ```
 
-The high-level `ReportGenerator` class now receives all of its dependencies through its constructor:
+The high-level `ReportGenerator` class now receives all of its dependencies through its constructor. It holds a named collection of calculators, so adding a new metric does not change this class. A `LinkedHashMap` keeps the report in a predictable order.
 
 ```java
 class ReportGenerator {
-    private final SumCalculator aCalculator;
-    private final SumCalculator vCalculator;
+    private final Map<String, SumCalculator> calculators;
     private final Outputter outputter;
 
-    public ReportGenerator(SumCalculator aCalculator, SumCalculator vCalculator, Outputter outputter) {
-        this.aCalculator = aCalculator;
-        this.vCalculator = vCalculator;
+    public ReportGenerator(Map<String, SumCalculator> calculators, Outputter outputter) {
+        this.calculators = calculators;
         this.outputter = outputter;
     }
 
     public String generate() {
-        return outputter.format(aCalculator.sum(), vCalculator.sum());
+        Map<String, Double> results = new LinkedHashMap<>();
+        calculators.forEach((name, calculator) -> results.put(name, calculator.sum()));
+        return outputter.format(results);
     }
 }
 ```
 
-The `main` method creates one `AreaCalculator` for the shapes with an area and one `VolumeCalculator` for the shapes
-with a volume. They calculate the total area and total volume, respectively, and each `Outputter` implementation
-formats the results.
+The `main` method registers one `AreaCalculator` for the shapes with an area and one `VolumeCalculator` for the shapes
+with a volume under descriptive names. Each `Outputter` implementation then formats the results.
 
-The `ReportGenerator` class now depends on the abstractions `SumCalculator` and `Outputter` rather than on the concrete classes `AreaCalculator`, `VolumeCalculator`, and `Outputter`. This provides greater flexibility and easier maintenance, as new calculators or output formats can be added without modifying `ReportGenerator`.
+The `ReportGenerator` class now depends only on the abstractions `SumCalculator` and `Outputter` rather than on the concrete classes `AreaCalculator`, `VolumeCalculator`, and the old `Outputter`. This provides greater flexibility and easier maintenance, as new calculators or output formats can be added without modifying `ReportGenerator`.
 
 ```java
 public class DIPApplied {
     public static void main(String[] args) {
-        SumCalculator areas = new AreaCalculator(
-                List.of(new Circle(2), new Square(5), new Square(6)));
-        SumCalculator volumes = new VolumeCalculator(
-                List.of(new Cuboid(2, 3, 4), new Sphere(5)));
+        Map<String, SumCalculator> calculators = new LinkedHashMap<>();
+        calculators.put("areaSum", new AreaCalculator(
+                List.of(new Circle(2), new Square(5), new Square(6))));
+        calculators.put("volumeSum", new VolumeCalculator(
+                List.of(new Cuboid(2, 3, 4), new Sphere(5))));
 
-        System.out.println(new ReportGenerator(areas, volumes, new JsonOutputter()).generate());
-        System.out.println(new ReportGenerator(areas, volumes, new HtmlOutputter()).generate());
+        System.out.println(new ReportGenerator(calculators, new JsonOutputter()).generate());
+        System.out.println(new ReportGenerator(calculators, new HtmlOutputter()).generate());
     }
 }
 ```
@@ -1047,24 +1014,23 @@ public class DIPApplied {
 The program produces the following output:
 
 ```text
-{"area sum":73.56637061435917,"volume sum":547.5987755982989}
-<p>Sum of the areas of provided shapes: 73.56637061435917</p>
-<p>Sum of the volumes of provided shapes: 547.5987755982989</p>
+{"areaSum":73.56637061435917,"volumeSum":547.5987755982989}
+<p>areaSum: 73.56637061435917</p>
+<p>volumeSum: 547.5987755982989</p>
 ```
 
-`ReportGenerator` now works with any calculator or output format without modification. For example, to add XML support, you only need to write an `XMLOutputter` class:
+`ReportGenerator` now works with any calculators or output format without modification. For example, to add XML support, you only need to write an `XmlOutputter` class:
 
 ```java
-class XMLOutputter implements Outputter {
+class XmlOutputter implements Outputter {
     @Override
-    public String format(double aValue, double vValue) {
-        return String.join("\n",
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
-                "<result>",
-                "    <areaSum>" + aValue + "</areaSum>",
-                "    <volumeSum>" + vValue + "</volumeSum>",
-                "</result>"
-        );
+    public String format(Map<String, Double> results) {
+        StringJoiner xml = new StringJoiner("\n");
+        xml.add("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+        xml.add("<result>");
+        results.forEach((name, value) -> xml.add("    <" + name + ">" + value + "</" + name + ">"));
+        xml.add("</result>");
+        return xml.toString();
     }
 }
 ```
@@ -1074,14 +1040,15 @@ Then, use it in the `main` method:
 ```java
 public class DIPApplied {
     public static void main(String[] args) {
-        SumCalculator areas = new AreaCalculator(
-                List.of(new Circle(2), new Square(5), new Square(6)));
-        SumCalculator volumes = new VolumeCalculator(
-                List.of(new Cuboid(2, 3, 4), new Sphere(5)));
+        Map<String, SumCalculator> calculators = new LinkedHashMap<>();
+        calculators.put("areaSum", new AreaCalculator(
+                List.of(new Circle(2), new Square(5), new Square(6))));
+        calculators.put("volumeSum", new VolumeCalculator(
+                List.of(new Cuboid(2, 3, 4), new Sphere(5))));
 
-        System.out.println(new ReportGenerator(areas, volumes, new JsonOutputter()).generate());
-        System.out.println("\n" + new ReportGenerator(areas, volumes, new HtmlOutputter()).generate());
-        System.out.println("\n" + new ReportGenerator(areas, volumes, new XMLOutputter()).generate());
+        System.out.println(new ReportGenerator(calculators, new JsonOutputter()).generate());
+        System.out.println("\n" + new ReportGenerator(calculators, new HtmlOutputter()).generate());
+        System.out.println("\n" + new ReportGenerator(calculators, new XmlOutputter()).generate());
     }
 }
 ```
@@ -1089,10 +1056,10 @@ public class DIPApplied {
 The program produces the following output:
 
 ```text
-{"area sum":73.56637061435917,"volume sum":547.5987755982989}
+{"areaSum":73.56637061435917,"volumeSum":547.5987755982989}
 
-<p>Sum of the areas of provided shapes: 73.56637061435917</p>
-<p>Sum of the volumes of provided shapes: 547.5987755982989</p>
+<p>areaSum: 73.56637061435917</p>
+<p>volumeSum: 547.5987755982989</p>
 
 <?xml version="1.0" encoding="UTF-8"?>
 <result>
