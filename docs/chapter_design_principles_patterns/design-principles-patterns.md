@@ -88,7 +88,8 @@ class AreaCalculator {
             } else if (shape instanceof Circle circle) {
                 total += Math.PI * circle.getRadius() * circle.getRadius();
             } else {
-                throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");
+                throw new IllegalArgumentException("Unrecognized Type, " +
+                        "not an instance of Square or Circle");
             }
         }
         return total;
@@ -250,7 +251,8 @@ class AreaCalculator {
             } else if (shape instanceof Circle circle) {
                 total += circle.area();
             } else {
-                throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");
+                throw new IllegalArgumentException("Unrecognized Type, " +
+                        "not an instance of Square or Circle");
             }
         }
         return total;
@@ -285,7 +287,8 @@ class AreaCalculator {
             } else if (shape instanceof Circle circle) {
                 total += circle.area();
             } else {
-                throw new IllegalArgumentException("Unrecognized Type, not an instance of Square or Circle");
+                throw new IllegalArgumentException("Unrecognized Type, " +
+                        "not an instance of Square or Circle");
             }
         }
         return total;
@@ -427,7 +430,8 @@ Then add `new Rectangle(10, 20)` to the list of shapes in the `main` method:
 ```java
 public class OCPApplied {
     public static void main(String[] args) {
-        List<Shape> shapes = List.of(new Rectangle(10, 20), new Circle(2), new Square(5), new Square(6));
+        List<Shape> shapes = List.of(new Rectangle(10, 20), new Circle(2), 
+                new Square(5), new Square(6));
         AreaCalculator calculator = new AreaCalculator(shapes);
         double sum = calculator.sum();
         Outputter output = new Outputter();
@@ -477,7 +481,8 @@ Running the following `main` method with a `Line` object throws an exception:
 ```java
 public class LSPNotApplied {
     public static void main(String[] args) {
-        List<Shape> shapes = List.of(new Line(10), new Rectangle(10, 20), new Circle(2), new Square(5), new Square(6));
+        List<Shape> shapes = List.of(new Line(10), new Rectangle(10, 20), 
+                new Circle(2), new Square(5), new Square(6));
         AreaCalculator calculator = new AreaCalculator(shapes);
         double sum = calculator.sum();
         Outputter output = new Outputter();
@@ -610,7 +615,8 @@ The `main` method now passes only shapes that have an area:
 ```java
 public class LSPApplied {
     public static void main(String[] args) {
-        List<ShapeWithArea> shapes = List.of(new Rectangle(10, 20), new Circle(2), new Square(5), new Square(6));
+        List<ShapeWithArea> shapes = List.of(new Rectangle(10, 20), new Circle(2), 
+                new Square(5), new Square(6));
         AreaCalculator calculator = new AreaCalculator(shapes);
         double sum = calculator.sum();
         Outputter output = new Outputter();
@@ -831,8 +837,10 @@ respectively, and the updated `Outputter` class formats the results.
 public class ISPApplied {
     public static void main(String[] args) {
         List<ShapeWithArea> aShapes = List.of(
-                new Circle(2), new Square(5), new Square(6), new Cuboid(2, 3, 4), new Sphere(5));
-        List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), new Sphere(5));
+                new Circle(2), new Square(5), new Square(6), 
+                new Cuboid(2, 3, 4), new Sphere(5));
+        List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), 
+                new Sphere(5));
         AreaCalculator areaCalculator = new AreaCalculator(aShapes);
         VolumeCalculator volumeCalculator = new VolumeCalculator(vShapes);
         double areaSum = areaCalculator.sum();
@@ -871,7 +879,8 @@ class ReportGenerator {
     private final VolumeCalculator volumeCalculator;
     private final Outputter outputter;
 
-    public ReportGenerator(AreaCalculator areaCalculator, VolumeCalculator volumeCalculator, Outputter outputter) {
+    public ReportGenerator(AreaCalculator areaCalculator, 
+                           VolumeCalculator volumeCalculator, Outputter outputter) {
         this.areaCalculator = areaCalculator;
         this.volumeCalculator = volumeCalculator;
         this.outputter = outputter;
@@ -884,11 +893,13 @@ class ReportGenerator {
 
 public class DIPNotApplied {
     public static void main(String[] args) {
-        List<ShapeWithArea> aShapes = List.of(new Circle(2), new Square(5), new Square(6));
+        List<ShapeWithArea> aShapes = List.of(new Circle(2), 
+                new Square(5), new Square(6));
         List<ShapeWithVolume> vShapes = List.of(new Cuboid(2, 3, 4), new Sphere(5));
         AreaCalculator areaCalculator = new AreaCalculator(aShapes);
         VolumeCalculator volumeCalculator = new VolumeCalculator(vShapes);
-        ReportGenerator reportGenerator = new ReportGenerator(areaCalculator, volumeCalculator, new Outputter());
+        ReportGenerator reportGenerator = new ReportGenerator(areaCalculator, 
+                volumeCalculator, new Outputter());
 
         System.out.println(reportGenerator.generateHtml());
     }
@@ -1005,8 +1016,10 @@ public class DIPApplied {
         calculators.put("volumeSum", new VolumeCalculator(
                 List.of(new Cuboid(2, 3, 4), new Sphere(5))));
 
-        System.out.println(new ReportGenerator(calculators, new JsonOutputter()).generate());
-        System.out.println(new ReportGenerator(calculators, new HtmlOutputter()).generate());
+        System.out.println(new ReportGenerator(calculators, 
+            new JsonOutputter()).generate());
+        System.out.println(new ReportGenerator(calculators, 
+            new HtmlOutputter()).generate());
     }
 }
 ```
@@ -1028,7 +1041,8 @@ class XmlOutputter implements Outputter {
         StringJoiner xml = new StringJoiner("\n");
         xml.add("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
         xml.add("<result>");
-        results.forEach((name, value) -> xml.add("    <" + name + ">" + value + "</" + name + ">"));
+        results.forEach((name, value) -> 
+            xml.add("    <" + name + ">" + value + "</" + name + ">"));
         xml.add("</result>");
         return xml.toString();
     }
@@ -1046,9 +1060,12 @@ public class DIPApplied {
         calculators.put("volumeSum", new VolumeCalculator(
                 List.of(new Cuboid(2, 3, 4), new Sphere(5))));
 
-        System.out.println(new ReportGenerator(calculators, new JsonOutputter()).generate());
-        System.out.println("\n" + new ReportGenerator(calculators, new HtmlOutputter()).generate());
-        System.out.println("\n" + new ReportGenerator(calculators, new XmlOutputter()).generate());
+        System.out.println(new ReportGenerator(calculators, 
+            new JsonOutputter()).generate());
+        System.out.println("\n" + new ReportGenerator(calculators, 
+            new HtmlOutputter()).generate());
+        System.out.println("\n" + new ReportGenerator(calculators, 
+            new XmlOutputter()).generate());
     }
 }
 ```
