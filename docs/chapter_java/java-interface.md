@@ -385,7 +385,7 @@ interface Payment {
         return amount > 0;
     }
     
-    // Private instance method: shared by the default methods
+    // Private instance method: used by the default method below
     private void log(String message) {
         System.out.println("[LOG] " + message);
     }
@@ -467,7 +467,7 @@ interface Payment {
     void pay(int amount);
 }
 
-// Child interface: inherits pay() and process(), adds refund()
+// Child interface: inherits pay(), adds refund()
 interface RefundablePayment extends Payment {
     void refund(int amount);
 }
@@ -527,7 +527,7 @@ interface Payment {
     void pay(int amount);
 }
 
-// Child interface: inherits pay() and process(), adds refund()
+// Child interface: inherits pay(), adds refund()
 interface RefundablePayment extends Payment {
     void refund(int amount);
 }
@@ -704,7 +704,7 @@ Rejected invalid amount: -5
 **Exhaustive `switch` over Sealed Interfaces**
 
 Because the set of permitted implementations is known at compile time, a `switch` over a sealed interface can cover
-every case without a `default` branch. The compiler verifies that the switch is exhaustive.
+every case without a `default` branch. The compiler verifies that the switch is exhaustive. Pattern matching for `switch` requires Java 21+.
 
 ```java
 public class Main {
