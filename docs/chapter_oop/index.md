@@ -1,4 +1,4 @@
-# Object-Oriented Programming concepts
+# Object-Oriented Programming Concepts
 
 ```{toctree}
 :maxdepth: 5

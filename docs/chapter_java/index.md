@@ -1,4 +1,4 @@
-# JAVA
+# Java
 
 ```{toctree}
 :maxdepth: 5

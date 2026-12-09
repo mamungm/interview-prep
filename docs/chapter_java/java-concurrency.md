@@ -9,7 +9,7 @@ kernelspec:
   name: python3
 ---
 
-# JAVA Concurrency
+# Java Concurrency
 
 This page is a template for a section. Prose, math, and code live in one
 Markdown file. The code cells below run on every build.
