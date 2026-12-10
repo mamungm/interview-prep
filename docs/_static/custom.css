@@ -1,0 +1,16 @@
+/* Let the page use the full window instead of the theme's 88rem cap. */
+.bd-page-width {
+  max-width: none;
+}
+
+/* Main text column: up to 2/3 of the window width (scales with the browser),
+   instead of the theme's fixed 60em. On narrow screens it simply fills the space. */
+.bd-main .bd-content .bd-article-container {
+  max-width: 66vw;
+}
+
+@media (max-width: 1199.98px) {
+  .bd-main .bd-content .bd-article-container {
+    max-width: 100%;
+  }
+}

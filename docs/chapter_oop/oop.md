@@ -20,6 +20,8 @@ Object-Oriented Programming (OOP) is built on six core concepts:
 5. Inheritance
 6. Polymorphism
 
+[`Source code of OOP`](https://github.com/mamungm/interview-prep-code/tree/main/src/main/java/com/bondsoftltd/interview_prep/chapter_oop/oop)
+
 ## Object
 
 An object is an entity that has state and behavior. In Java, an object is an instance of a class. Its instance
@@ -36,7 +38,7 @@ The following program defines a simple `Animal` class with `name` and `energy` f
 and initializes three `Animal` objects.
 
 ```java
-public class DefineClass {
+public class Object {
     static class Animal{
         private String name;
         private int energy;
@@ -51,7 +53,7 @@ public class DefineClass {
         }
 
         public final void setName(String name) {
-            if (name == null || name.isBlank()) 
+            if (name == null || name.isBlank())
                 throw new IllegalArgumentException("Name is required");
             this.name = name;
         }
@@ -61,9 +63,14 @@ public class DefineClass {
         }
 
         public final void setEnergy(int energy) {
-            if (energy < 0) 
+            if (energy < 0)
                 throw new IllegalArgumentException("Energy cannot be negative");
             this.energy = energy;
+        }
+
+        @Override
+        public String toString() {
+            return "Animal name - " + name + " with energy - " + energy;
         }
     }
 
@@ -71,8 +78,18 @@ public class DefineClass {
         Animal animal1 = new Animal("Animal 1", 10);
         Animal animal2 = new Animal("Animal 2", 20);
         Animal animal3 = new Animal("Animal 3", 30);
+
+        System.out.println(animal1);
+        System.out.println(animal2);
+        System.out.println(animal3);
     }
 }
+```
+
+```text
+Animal name - Animal 1 with energy - 10
+Animal name - Animal 2 with energy - 20
+Animal name - Animal 3 with energy - 30
 ```
 
 The three object creation statements are shown below:
@@ -95,33 +112,35 @@ A class is a type that defines the state and behavior shared by its objects. It 
 **blueprint or template** from which objects are created.
 
 ```java
-class Animal{
-    private String name;
-    private int energy;
+public class Class {
+    static class Animal{
+        private String name;
+        private int energy;
 
-    public Animal(String name, int energy) {
-        setName(name);
-        setEnergy(energy);
-    }
+        public Animal(String name, int energy) {
+            setName(name);
+            setEnergy(energy);
+        }
 
-    public String getName() {
-        return name;
-    }
+        public String getName() {
+            return name;
+        }
 
-    public final void setName(String name) {
-        if (name == null || name.isBlank()) 
-            throw new IllegalArgumentException("Name is required");
-        this.name = name;
-    }
+        public final void setName(String name) {
+            if (name == null || name.isBlank())
+                throw new IllegalArgumentException("Name is required");
+            this.name = name;
+        }
 
-    public int getEnergy() {
-        return energy;
-    }
+        public int getEnergy() {
+            return energy;
+        }
 
-    public final void setEnergy(int energy) {
-        if (energy < 0) 
-            throw new IllegalArgumentException("Energy cannot be negative");
-        this.energy = energy;
+        public final void setEnergy(int energy) {
+            if (energy < 0)
+                throw new IllegalArgumentException("Energy cannot be negative");
+            this.energy = energy;
+        }
     }
 }
 ```
@@ -151,69 +170,92 @@ both abstract methods, which have no body, and concrete methods, which are fully
 2. Requires its concrete subclasses to implement all inherited abstract methods.
 
 ```java
-abstract class Animal{
-    private String name;
-    private int energy;
+public class AbstractClass{
+    abstract class Animal {
+        private String name;
+        private int energy;
 
-    public Animal(String name, int energy) {
-        setName(name);
-        setEnergy(energy);
+        public Animal(String name, int energy) {
+            setName(name);
+            setEnergy(energy);
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public final void setName(String name) {
+            if (name == null || name.isBlank())
+                throw new IllegalArgumentException("Name is required");
+            this.name = name;
+        }
+
+        public int getEnergy() {
+            return energy;
+        }
+
+        public final void setEnergy(int energy) {
+            if (energy < 0)
+                throw new IllegalArgumentException("Energy cannot be negative");
+            this.energy = energy;
+        }
+
+        public void eat(int food) {
+            if (food <= 0)
+                throw new IllegalArgumentException("Food must be positive");
+            energy = Math.addExact(energy, food);
+        }
+
+        public void move() {
+            if (energy < 5)
+                throw new IllegalStateException(name + " is too tired");
+            energy -= 5;
+        }
+
+        public abstract String makeSound();
+
+        @Override
+        public String toString() {
+            return "Animal name - " + name + " with energy - " + energy;
+        }
     }
 
-    public String getName() {
-        return name;
+    class Dog extends Animal {
+        public Dog(String name) { super(name, 20); }
+
+        @Override
+        public String makeSound() { return "Woof!"; }
+
+        public void fetch()
+        {
+            // Dog-only behaviour
+            System.out.println(getName() + " fetches the ball");
+        }
     }
 
-    public final void setName(String name) {
-        if (name == null || name.isBlank()) 
-            throw new IllegalArgumentException("Name is required");
-        this.name = name;
+    class Cat extends Animal {
+        public Cat(String name) { super(name, 15); }
+
+        @Override
+        public String makeSound() { return "Meow!"; }
     }
 
-    public int getEnergy() {
-        return energy;
-    }
+    public void main(String[] args) {
+        Animal animal1 = new Dog("Dog 1");
+        Animal animal2 = new Cat("Cat 2");
+        Animal animal3 = new Dog("Dog 3");
 
-    public final void setEnergy(int energy) {
-        if (energy < 0) 
-            throw new IllegalArgumentException("Energy cannot be negative");
-        this.energy = energy;
+        System.out.println(animal1);
+        System.out.println(animal2);
+        System.out.println(animal3);
     }
-    
-    public void eat(int food) {
-        if (food <= 0) 
-            throw new IllegalArgumentException("Food must be positive");
-        energy = Math.addExact(energy, food);
-    }
-
-    public void move() {
-        if (energy < 5) 
-            throw new IllegalStateException(name + " is too tired");
-        energy -= 5;
-    }
-
-    public abstract String makeSound();
 }
+```
 
-class Dog extends Animal {
-    public Dog(String name) { super(name, 20); }
-
-    @Override
-    public String makeSound() { return "Woof!"; }
-
-    public void fetch() 
-    {
-        // Dog-only behaviour 
-        System.out.println(getName() + " fetches the ball"); 
-    }
-}
-
-class Cat extends Animal {
-    public Cat(String name) { super(name, 15); }
-
-    @Override
-    public String makeSound() { return "Meow!"; }
-}
+```text
+Animal name - Dog 1 with energy - 20
+Animal name - Cat 2 with energy - 15
+Animal name - Dog 3 with energy - 20
 ```
 
 **Explanation:** The `Animal` class declares the abstract method `makeSound()` and implements the concrete
@@ -232,115 +274,147 @@ provide default, static, and private methods with implementations.
 2. A class can implement multiple interfaces.
 
 ```java
-interface Animal{
-    String getName();
-    void eat(int food);
-    void move();
-    String makeSound();
+public class Interface {
+    interface Animal{
+        String getName();
+        int getEnergy();
+        void eat(int food);
+        void move();
+        String makeSound();
+    }
+
+    class Dog implements Animal {
+        private String name;
+        private int energy;
+
+        public Dog(String name)
+        {
+            setName(name);
+            setEnergy(20);
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        public final void setName(String name) {
+            if (name == null || name.isBlank())
+                throw new IllegalArgumentException("Name is required");
+            this.name = name;
+        }
+
+        @Override
+        public int getEnergy() {
+            return energy;
+        }
+
+        public final void setEnergy(int energy) {
+            if (energy < 0)
+                throw new IllegalArgumentException("Energy cannot be negative");
+            this.energy = energy;
+        }
+
+        @Override
+        public void eat(int food) {
+            if (food <= 0)
+                throw new IllegalArgumentException("Food must be positive");
+            energy = Math.addExact(energy, food);
+        }
+
+        @Override
+        public void move() {
+            if (energy < 5)
+                throw new IllegalStateException(name + " is too tired");
+            energy -= 5;
+        }
+
+        @Override
+        public String makeSound() { return "Woof!"; }
+
+        public void fetch()
+        {
+            // Dog-only behaviour
+            System.out.println(getName() + " fetches the ball");
+        }
+    }
+
+    class Cat implements Animal {
+        private String name;
+        private int energy;
+
+        public Cat(String name) {
+            setName(name);
+            setEnergy(15);
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        public final void setName(String name) {
+            if (name == null || name.isBlank())
+                throw new IllegalArgumentException("Name is required");
+            this.name = name;
+        }
+
+        @Override
+        public int getEnergy() {
+            return energy;
+        }
+
+        public final void setEnergy(int energy) {
+            if (energy < 0)
+                throw new IllegalArgumentException("Energy cannot be negative");
+            this.energy = energy;
+        }
+
+        @Override
+        public void eat(int food) {
+            if (food <= 0)
+                throw new IllegalArgumentException("Food must be positive");
+            energy = Math.addExact(energy, food);
+        }
+
+        @Override
+        public void move() {
+            if (energy < 5)
+                throw new IllegalStateException(name + " is too tired");
+            energy -= 5;
+        }
+
+        @Override
+        public String makeSound() { return "Meow!"; }
+    }
+
+    public void main(String[] args) {
+        Animal animal1 = new Dog("Dog 1");
+        Animal animal2 = new Cat("Cat 2");
+        Animal animal3 = new Dog("Dog 3");
+
+        Animal[] array = {animal1, animal2, animal3};
+        for(Animal animal : array){
+            animal.eat(20);
+            System.out.println("After eating energy of " + animal.getName() + " is " + animal.getEnergy());
+            animal.move();
+            System.out.println("Moving makes the energy to " + animal.getEnergy());
+            System.out.println("Making sound " + animal.makeSound());
+        }
+    }
 }
+```
 
-class Dog implements Animal {
-    private String name;
-    private int energy;
-    
-    public Dog(String name) 
-    { 
-        setName(name);
-        setEnergy(20);
-    }
-    
-    @Override
-    public String getName() {
-        return name;
-    }
-
-    public final void setName(String name) {
-        if (name == null || name.isBlank()) 
-            throw new IllegalArgumentException("Name is required");
-        this.name = name;
-    }
-
-    public int getEnergy() {
-        return energy;
-    }
-
-    public final void setEnergy(int energy) {
-        if (energy < 0) 
-            throw new IllegalArgumentException("Energy cannot be negative");
-        this.energy = energy;
-    }
-    
-    @Override
-    public void eat(int food) {
-        if (food <= 0) 
-            throw new IllegalArgumentException("Food must be positive");
-        energy = Math.addExact(energy, food);
-    }
-
-    @Override
-    public void move() { 
-        if (energy < 5) 
-            throw new IllegalStateException(name + " is too tired");
-        energy -= 5;
-    }
-
-    @Override
-    public String makeSound() { return "Woof!"; }
-
-    public void fetch() 
-    {
-        // Dog-only behaviour 
-        System.out.println(getName() + " fetches the ball"); 
-    }
-}
-
-class Cat implements Animal {
-    private String name;
-    private int energy;
-
-    public Cat(String name) { 
-        setName(name);
-        setEnergy(15);
-    }
-    
-    @Override
-    public String getName() {
-        return name;
-    }
-
-    public final void setName(String name) {
-        if (name == null || name.isBlank()) 
-            throw new IllegalArgumentException("Name is required");
-        this.name = name;
-    }
-
-    public int getEnergy() {
-        return energy;
-    }
-
-    public final void setEnergy(int energy) {
-        if (energy < 0) 
-            throw new IllegalArgumentException("Energy cannot be negative");
-        this.energy = energy;
-    }
-    
-    @Override
-    public void eat(int food) {
-        if (food <= 0) 
-            throw new IllegalArgumentException("Food must be positive");
-        energy = Math.addExact(energy, food);
-    }
-
-    @Override
-    public void move() { 
-        if (energy < 5) 
-            throw new IllegalStateException(name + " is too tired");
-        energy -= 5;
-    }
-
-    @Override
-    public String makeSound() { return "Meow!"; }
-}
+```text
+After eating energy of Dog 1 is 40
+Moving makes the energy to 35
+Making sound Woof!
+After eating energy of Cat 2 is 35
+Moving makes the energy to 30
+Making sound Meow!
+After eating energy of Dog 3 is 40
+Moving makes the energy to 35
+Making sound Woof!
 ```
 
 **Explanation:** The `Animal` interface declares the `getName()`, `eat()`, `move()`, and `makeSound()` methods
@@ -379,49 +453,106 @@ Encapsulation is commonly implemented as follows:
 3. Validate input within methods so that only acceptable values are assigned.
 
 ```java
-abstract class Animal{
-    private String name;
-    private int energy;
+public class Encapsulation {
+    abstract class Animal{
+        private String name;
+        private int energy;
 
-    public Animal(String name, int energy) {
-        setName(name);
-        setEnergy(energy);
+        public Animal(String name, int energy) {
+            setName(name);
+            setEnergy(energy);
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public final void setName(String name) {
+            if (name == null || name.isBlank())
+                throw new IllegalArgumentException("Name is required");
+            this.name = name;
+        }
+
+        public int getEnergy() {
+            return energy;
+        }
+
+        public final void setEnergy(int energy) {
+            if (energy < 0)
+                throw new IllegalArgumentException("Energy cannot be negative");
+            this.energy = energy;
+        }
+
+        public void eat(int food) {
+            if (food <= 0)
+                throw new IllegalArgumentException("Food must be positive");
+            energy = Math.addExact(energy, food);
+        }
+
+        public void move() {
+            if (energy < 5)
+                throw new IllegalStateException(name + " is too tired");
+            energy -= 5;
+        }
+
+        public abstract String makeSound();
     }
 
-    public String getName() {
-        return name;
+    class Dog extends Animal {
+
+        public Dog(String name)
+        {
+            super(name, 20);
+        }
+
+        @Override
+        public String makeSound() { return "Woof!"; }
     }
 
-    public final void setName(String name) {
-        if (name == null || name.isBlank()) 
-            throw new IllegalArgumentException("Name is required");
-        this.name = name;
+    class Cat extends Animal {
+
+        public Cat(String name) {
+            super(name, 15);
+        }
+
+        @Override
+        public String makeSound() { return "Meow!"; }
     }
 
-    public int getEnergy() {
-        return energy;
-    }
+    public void main(String[] args) {
+        Animal animal1 = new Dog("Dog 1");
+        Animal animal2 = new Cat("Cat 2");
+        Animal animal3 = new Dog("Dog 3");
 
-    public final void setEnergy(int energy) {
-        if (energy < 0) 
-            throw new IllegalArgumentException("Energy cannot be negative");
-        this.energy = energy;
+        Animal[] array = {animal1, animal2, animal3};
+        int count = 1;
+        for(Animal animal : array){
+            String prevName = animal.getName();
+            animal.setName("animal " + count++);
+            System.out.println(prevName + " set name to " + animal.getName());
+            animal.eat(20);
+            System.out.println("After eating energy of " + animal.getName() + " is " + animal.getEnergy());
+            animal.move();
+            System.out.println("Moving makes the energy to " + animal.getEnergy());
+            System.out.println("Making sound " + animal.makeSound());
+        }
     }
-    
-    public void eat(int food) {
-        if (food <= 0) 
-            throw new IllegalArgumentException("Food must be positive");
-        energy = Math.addExact(energy, food);
-    }
-
-    public void move() {
-        if (energy < 5) 
-            throw new IllegalStateException(name + " is too tired");
-        energy -= 5;
-    }
-
-    public abstract String makeSound();
 }
+```
+
+```text
+Dog 1 set name to animal 1
+After eating energy of animal 1 is 40
+Moving makes the energy to 35
+Making sound Woof!
+Cat 2 set name to animal 2
+After eating energy of animal 2 is 35
+Moving makes the energy to 30
+Making sound Meow!
+Dog 3 set name to animal 3
+After eating energy of animal 3 is 40
+Moving makes the energy to 35
+Making sound Woof!
 ```
 
 **Explanation:** The `name` and `energy` fields are private, so code outside the class can access them only through
@@ -451,71 +582,112 @@ relationship between a superclass and its subclasses. Inheritance:
 can declare its own fields and methods in addition to those it inherits.
 
 ```java
-class Animal{
-    private String name;
-    private int energy;
+public class Inheritance {
+    class Animal{
+        private String name;
+        private int energy;
 
-    public Animal(String name, int energy) {
-        setName(name);
-        setEnergy(energy);
+        public Animal(String name, int energy) {
+            setName(name);
+            setEnergy(energy);
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public final void setName(String name) {
+            if (name == null || name.isBlank())
+                throw new IllegalArgumentException("Name is required");
+            this.name = name;
+        }
+
+        public int getEnergy() {
+            return energy;
+        }
+
+        public final void setEnergy(int energy) {
+            if (energy < 0)
+                throw new IllegalArgumentException("Energy cannot be negative");
+            this.energy = energy;
+        }
+
+        public void eat(int food) {
+            if (food <= 0)
+                throw new IllegalArgumentException("Food must be positive");
+            energy = Math.addExact(energy, food);
+        }
+
+        public void move() {
+            if (energy < 5)
+                throw new IllegalStateException(name + " is too tired");
+            energy -= 5;
+        }
+
+        public String makeSound(){
+            return "Some generic animal sound";
+        }
     }
 
-    public String getName() {
-        return name;
+    class Dog extends Animal {
+        public Dog(String name) { super(name, 20); }
+
+        @Override
+        public String makeSound() { return "Woof!"; }
+
+        public void fetch()
+        {
+            // Dog-only behaviour
+            System.out.println(getName() + " fetches the ball");
+        }
     }
 
-    public final void setName(String name) {
-        if (name == null || name.isBlank()) 
-            throw new IllegalArgumentException("Name is required");
-        this.name = name;
+    class Cat extends Animal {
+        public Cat(String name) { super(name, 15); }
+
+        @Override
+        public String makeSound() { return "Meow!"; }
     }
 
-    public int getEnergy() {
-        return energy;
-    }
+    public void main(String[] args) {
+        Animal animal1 = new Dog("Dog 1");
+        Animal animal2 = new Cat("Cat 2");
+        Animal animal3 = new Dog("Dog 3");
 
-    public final void setEnergy(int energy) {
-        if (energy < 0) 
-            throw new IllegalArgumentException("Energy cannot be negative");
-        this.energy = energy;
-    }
-    
-    public void eat(int food) {
-        if (food <= 0) 
-            throw new IllegalArgumentException("Food must be positive");
-        energy = Math.addExact(energy, food);
-    }
-
-    public void move() {
-        if (energy < 5) 
-            throw new IllegalStateException(name + " is too tired");
-        energy -= 5;
-    }
-
-    public String makeSound(){
-        return "Some generic animal sound";
+        Animal[] array = {animal1, animal2, animal3};
+        int count = 1;
+        for(Animal animal : array){
+            String prevName = animal.getName();
+            animal.setName("animal " + count++);
+            System.out.println(prevName + " set name to " + animal.getName());
+            animal.eat(20);
+            System.out.println("After eating energy of " + animal.getName() + " is " + animal.getEnergy());
+            animal.move();
+            System.out.println("Moving makes the energy to " + animal.getEnergy());
+            if(animal instanceof Dog){
+                ((Dog)animal).fetch();
+            }
+            System.out.println("Making sound " + animal.makeSound());
+        }
     }
 }
+```
 
-class Dog extends Animal {
-    public Dog(String name) { super(name, 20); }
-
-    @Override
-    public String makeSound() { return "Woof!"; }
-
-    public void fetch() 
-    {
-        // Dog-only behaviour 
-        System.out.println(getName() + " fetches the ball"); 
-    }
-}
-
-class Cat extends Animal {
-    public Cat(String name) { super(name, 15); }
-
-    @Override
-    public String makeSound() { return "Meow!"; }
-}
+```text
+Dog 1 set name to animal 1
+After eating energy of animal 1 is 40
+Moving makes the energy to 35
+animal 1 fetches the ball
+Making sound Woof!
+Cat 2 set name to animal 2
+After eating energy of animal 2 is 35
+Moving makes the energy to 30
+Making sound Meow!
+Dog 3 set name to animal 3
+After eating energy of animal 3 is 40
+Moving makes the energy to 35
+animal 3 fetches the ball
+Making sound Woof!
 ```
 
 ## Polymorphism
@@ -550,66 +722,66 @@ the appropriate method based on the arguments. Parameter lists can differ in:
 3. The order of the parameter types
 
 ```java
-class Dog {
-    private String name;
-    private int energy;
+public class Polymorphism {
+    static class Dog {
+        private String name;
+        private int energy;
 
-    public Dog(String name, int energy) {
-        setName(name);
-        setEnergy(energy);
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public final void setName(String name) {
-        if (name == null || name.isBlank()) 
-            throw new IllegalArgumentException("Name is required");
-        this.name = name;
-    }
-
-    public int getEnergy() {
-        return energy;
-    }
-
-    public final void setEnergy(int energy) {
-        if (energy < 0) 
-            throw new IllegalArgumentException("Energy cannot be negative");
-        this.energy = energy;
-    }
-    
-    public void eat(int food) {
-        if (food <= 0) 
-            throw new IllegalArgumentException("Food must be positive");
-        energy = Math.addExact(energy, food);
-    }
-
-    public void move() {
-        if (energy < 5) 
-            throw new IllegalStateException(name + " is too tired");
-        energy -= 5;
-    }
-
-    public String makeSound() { return "Woof!"; }
-
-    public String makeSound(int times) {
-        if (times < 1) 
-            throw new IllegalArgumentException("Times must be positive");
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < times; i++) {
-            sb.append("Woof! ");
+        public Dog(String name, int energy) {
+            setName(name);
+            setEnergy(energy);
         }
-        return sb.toString().trim();
+
+        public String getName() {
+            return name;
+        }
+
+        public final void setName(String name) {
+            if (name == null || name.isBlank())
+                throw new IllegalArgumentException("Name is required");
+            this.name = name;
+        }
+
+        public int getEnergy() {
+            return energy;
+        }
+
+        public final void setEnergy(int energy) {
+            if (energy < 0)
+                throw new IllegalArgumentException("Energy cannot be negative");
+            this.energy = energy;
+        }
+
+        public void eat(int food) {
+            if (food <= 0)
+                throw new IllegalArgumentException("Food must be positive");
+            energy = Math.addExact(energy, food);
+        }
+
+        public void move() {
+            if (energy < 5)
+                throw new IllegalStateException(name + " is too tired");
+            energy -= 5;
+        }
+
+        public String makeSound() { return "Woof!"; }
+
+        public String makeSound(int times) {
+            if (times < 1)
+                throw new IllegalArgumentException("Times must be positive");
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < times; i++) {
+                sb.append("Woof! ");
+            }
+            return sb.toString().trim();
+        }
+
+        public void fetch()
+        {
+            System.out.println(getName() + " fetches the ball");
+        }
     }
 
-    public void fetch() 
-    {
-        System.out.println(getName() + " fetches the ball"); 
-    }
-}
-
-public class Main {
     public static void main(String[] args) {
         Dog dog = new Dog("Rex", 10);
 
@@ -658,7 +830,7 @@ abstract class Animal{
     }
 
     public final void setName(String name) {
-        if (name == null || name.isBlank()) 
+        if (name == null || name.isBlank())
             throw new IllegalArgumentException("Name is required");
         this.name = name;
     }
@@ -668,26 +840,26 @@ abstract class Animal{
     }
 
     public final void setEnergy(int energy) {
-        if (energy < 0) 
+        if (energy < 0)
             throw new IllegalArgumentException("Energy cannot be negative");
         this.energy = energy;
     }
-    
+
     public void eat(int food) {
-        if (food <= 0) 
+        if (food <= 0)
             throw new IllegalArgumentException("Food must be positive");
         energy = Math.addExact(energy, food);
     }
 
     public void move() {
-        if (energy < 5) 
+        if (energy < 5)
             throw new IllegalStateException(name + " is too tired");
         energy -= 5;
     }
 
     public abstract String makeSound();
     public String makeSound(int times) {
-        if (times < 1) 
+        if (times < 1)
             throw new IllegalArgumentException("Times must be positive");
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < times; i++) {
@@ -697,27 +869,27 @@ abstract class Animal{
     }
 }
 
-class Dog extends Animal {
-    public Dog(String name) { super(name, 20); }
+public class RuntimePolymorphism {
+    static class Dog extends Animal {
+        public Dog(String name) { super(name, 20); }
 
-    @Override
-    public String makeSound() { return "Woof!"; }
+        @Override
+        public String makeSound() { return "Woof!"; }
 
-    public void fetch() 
-    {
-        // Dog-only behaviour 
-        System.out.println(getName() + " fetches the ball"); 
+        public void fetch()
+        {
+            // Dog-only behaviour
+            System.out.println(getName() + " fetches the ball");
+        }
     }
-}
 
-class Cat extends Animal {
-    public Cat(String name) { super(name, 15); }
+    static class Cat extends Animal {
+        public Cat(String name) { super(name, 15); }
 
-    @Override
-    public String makeSound() { return "Meow!"; }
-}
+        @Override
+        public String makeSound() { return "Meow!"; }
+    }
 
-public class Main {
     public static void main(String[] args) {
         Animal dog = new Dog("Rex");
         Animal cat = new Cat("Luna");

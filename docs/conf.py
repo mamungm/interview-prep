@@ -12,6 +12,7 @@ extensions = [
     "myst_nb",            # Markdown + executable notebooks
     "sphinx_copybutton",  # copy button on code blocks
     "sphinx_design",      # tabs, cards, grids
+    "sphinxcontrib.mermaid",  # ```{mermaid} diagrams
 ]
 
 exclude_patterns = ["_build", "**.ipynb_checkpoints", "Thumbs.db", ".DS_Store"]
@@ -41,3 +42,31 @@ html_theme_options = {
     "use_download_button": True,     # download page as .ipynb / .md / .pdf
 }
 html_static_path = ["_static"]
+html_css_files = ["custom.css"]   # wider main text column
+
+
+# ---- PDF (LaTeX) -----------------------------------------------------------
+# Needs XeLaTeX and the fonts installed on this machine:
+#   brew install --cask font-roboto font-jetbrains-mono
+latex_engine = "xelatex"
+latex_elements = {
+    "fontpkg": r"""
+\setmainfont{Roboto}
+\setsansfont{Roboto}
+\setmonofont[Scale=0.85, Ligatures=NoCommon]{JetBrains Mono}
+""",
+    "preamble": r"""
+\definecolor{inlinecodebg}{HTML}{EEF0F3}
+\definecolor{inlinecodefg}{HTML}{B4234A}
+\newsavebox{\inlinecodebox}
+% Shade short inline code with a background; long snippets stay unshaded
+% (colored text only) so they can still wrap instead of overflowing the line.
+\protected\def\sphinxcode#1{%
+  \savebox{\inlinecodebox}{\texttt{\color{inlinecodefg}#1}}%
+  \ifdim\wd\inlinecodebox>0.4\linewidth
+    \texttt{\color{inlinecodefg}#1}%
+  \else
+    {\setlength{\fboxsep}{1.2pt}\colorbox{inlinecodebg}{\usebox{\inlinecodebox}}}%
+  \fi}
+""",
+}
