@@ -15,17 +15,24 @@ Generics let a class, interface, or method work with many types while the compil
 chapter covers the following concepts, all built around a single example, a **fruit shop**:
 
 1. Type safety
-2. Generic classes
+2. Generic classes, static members, and nested classes
 3. Generic interfaces
 4. Generic methods and constructors
-5. Bounded type parameters
-6. Invariance
-7. Wildcards
-8. Type erasure
-9. Restrictions on generics
-10. Raw types and heap pollution
+5. Bounded type parameters and recursive bounds
+6. Comparators
+7. Subtyping and variance
+8. Wildcards
+9. Type erasure and bridge methods
+10. Reifiable types
+11. Generics and arrays
+12. Unchecked warnings
+13. Generics and exceptions
+14. Generics and reflection
+15. Restrictions on generics
+16. Raw types and heap pollution
 
-The fruit hierarchy used throughout is shown below. `Fruit` objects are compared by weight, and apples can be washed.
+The fruit hierarchy used throughout is shown below. `Fruit` objects are compared by weight and then by name, and apples
+can be washed.
 
 ```text
 Fruit (implements Comparable<Fruit>)
@@ -33,6 +40,78 @@ Fruit (implements Comparable<Fruit>)
  │     └── GalaApple
  └── Banana
 ```
+
+## The Fruit Shop Classes
+
+Every program in this chapter uses the classes below. Each class is in its own file, in the same package as the
+programs.
+
+```java
+public interface Washable {
+    String wash();
+}
+```
+
+```java
+import java.util.Objects;
+
+public class Fruit implements Comparable<Fruit> {
+    private final String name;
+    private final int grams;
+
+    public Fruit(String name, int grams) {
+        this.name = name;
+        this.grams = grams;
+    }
+
+    public String name() { return name; }
+
+    public int grams() { return grams; }
+
+    @Override
+    public int compareTo(Fruit other) {             // by weight, then by name
+        int result = Integer.compare(grams, other.grams);
+        return result != 0 ? result : name.compareTo(other.name);
+    }
+
+    @Override
+    public boolean equals(Object o) {               // consistent with compareTo
+        return o instanceof Fruit that && grams == that.grams && name.equals(that.name);
+    }
+
+    @Override
+    public int hashCode() { return Objects.hash(name, grams); }
+
+    @Override
+    public String toString() { return name + "(" + grams + "g)"; }
+}
+```
+
+```java
+public class Apple extends Fruit implements Washable {
+    public Apple(int grams) { super("Apple", grams); }
+
+    protected Apple(String name, int grams) { super(name, grams); }
+
+    @Override
+    public String wash() { return "Washed " + this; }
+}
+```
+
+```java
+public class GalaApple extends Apple {
+    public GalaApple(int grams) { super("Gala", grams); }
+}
+```
+
+```java
+public class Banana extends Fruit {
+    public Banana(int grams) { super("Banana", grams); }
+}
+```
+
+The contract of `Comparable` recommends that `compareTo()` be **consistent with `equals()`**: two objects compare as
+`0` exactly when they are equal.
 
 ## Type Safety
 
@@ -42,14 +121,16 @@ must be cast. A wrong cast fails only when the program runs. Generics:
 1. Detect type errors at compile time.
 2. Remove the need for explicit casts.
 
+```{note}
+The compiler guarantees that the casts it inserts never fail, **provided that the code compiles without unchecked
+warnings**.
+```
+
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
 public class TypeSafety {
-    record Apple(int grams) {}
-    record Banana(int grams) {}
-
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static void main(String[] args) {
         List basket = new ArrayList();              // no generics
@@ -73,7 +154,7 @@ public class TypeSafety {
 
 ```text
 ClassCastException: a Banana is not an Apple
-Apple[grams=180]
+Apple(180g)
 ```
 
 ## Generic Class
@@ -96,9 +177,6 @@ public class GenericClass {
         public int size() { return items.size(); }
     }
 
-    record Apple(int grams) {}
-    record Banana(int grams) {}
-
     public static void main(String[] args) {
         Box<Apple> apples = new Box<>();
         apples.add(new Apple(180));
@@ -114,8 +192,8 @@ public class GenericClass {
 ```
 
 ```text
-Apple[grams=180], count = 1
-Banana[grams=120], count = 2
+Apple(180g), count = 1
+Banana(120g), count = 2
 ```
 
 **Explanation:** `T` is the type parameter, while `Apple` and `Banana` are type arguments. The empty `<>`, called
@@ -140,8 +218,8 @@ public class MultipleTypeParameters {
     record Pair<K, V>(K key, V value) {}
 
     public static void main(String[] args) {
-        Pair<String, Integer> price = new Pair<>("Apple", 2);
-        Pair<String, Boolean> stock = new Pair<>("Banana", true);
+        Pair<Apple, Integer> price = new Pair<>(new Apple(180), 2);
+        Pair<Banana, Boolean> stock = new Pair<>(new Banana(120), true);
 
         System.out.println(price);
         System.out.println(stock);
@@ -150,13 +228,85 @@ public class MultipleTypeParameters {
 ```
 
 ```text
-Pair[key=Apple, value=2]
-Pair[key=Banana, value=true]
+Pair[key=Apple(180g), value=2]
+Pair[key=Banana(120g), value=true]
 ```
 
 ```{note}
 Type arguments must be reference types. Use a wrapper class such as `Integer` instead of `int`; Java converts
 between the two automatically through autoboxing.
+```
+
+### Static Members
+
+All instantiations of a generic class share one class at runtime, so they also share its static members. A static
+member cannot refer to the class's type parameter.
+
+```java
+public class StaticMembers {
+    static class Crate<T extends Fruit> {
+        private static int created;
+        // private static T last;                   // compile error
+        private final T fruit;
+
+        Crate(T fruit) {
+            this.fruit = fruit;
+            created++;
+        }
+
+        static int created() { return created; }
+    }
+
+    public static void main(String[] args) {
+        new Crate<Apple>(new Apple(180));
+        new Crate<Banana>(new Banana(120));
+
+        System.out.println(Crate.created());
+        // System.out.println(Crate<Apple>.created());   // compile error
+    }
+}
+```
+
+```text
+2
+```
+
+### Nested Classes
+
+1. An **inner** (non-static) class can use the type parameters of the outer class.
+2. A **static nested** class cannot, so it must declare its own.
+
+```java
+public class NestedClasses {
+    static class Basket<E> {
+        class Slot {                                // inner: uses the outer E
+            E item;
+            Slot(E item) { this.item = item; }
+        }
+
+        static class Tag<T> {                       // static nested: own parameter
+            final T value;
+            Tag(T value) { this.value = value; }
+        }
+    }
+
+    public static void main(String[] args) {
+        Basket<Apple> basket = new Basket<>();
+        Basket<Apple>.Slot slot = basket.new Slot(new Apple(180));
+        Basket.Tag<Banana> tag = new Basket.Tag<>(new Banana(120));
+
+        System.out.println(slot.item + " " + tag.value);
+    }
+}
+```
+
+```text
+Apple(180g) Banana(120g)
+```
+
+```{note}
+Declaring `class Slot<E>` inside `Basket<E>` creates a **new** type variable that hides the outer `E`. Prefer static
+nested classes when the nested class does not need the enclosing instance.
 ```
 
 ## Generic Interface
@@ -175,8 +325,6 @@ public class GenericInterface {
         void add(T item);
         int size();
     }
-
-    record Apple(int grams) {}
 
     static class Box<T> implements Container<T> {
         private final List<T> items = new ArrayList<>();
@@ -199,22 +347,27 @@ public class GenericInterface {
     }
 
     public static void main(String[] args) {
-        Container<String> labels = new Box<>();
-        labels.add("Fresh");
+        Container<Banana> bananas = new Box<>();
+        bananas.add(new Banana(120));
 
         Container<Apple> crate = new AppleCrate();
         crate.add(new Apple(180));
         crate.add(new Apple(150));
 
-        System.out.println("Labels: " + labels.size());
+        System.out.println("Bananas: " + bananas.size());
         System.out.println("Apples: " + crate.size());
     }
 }
 ```
 
 ```text
-Labels: 1
+Bananas: 1
 Apples: 2
+```
+
+```{note}
+A class cannot implement two instantiations of the same generic interface, such as `Comparable<Integer>` and
+`Comparable<Long>`, because both erase to `Comparable`.
 ```
 
 ## Generic Methods and Constructors
@@ -226,35 +379,33 @@ class that is not generic.
 import java.util.List;
 
 public class GenericMethod {
-    record Fruit(String name) {}
-
     static class Label {
         private final String text;
 
-        <T> Label(T value) {                        // generic constructor
-            text = "Label: " + value;
+        <T extends Fruit & Washable> Label(T fruit) {      // generic constructor
+            text = "Label: " + fruit.wash();
         }
     }
 
-    static <T> T first(List<T> list) {              // generic method
+    static <T> T first(List<T> list) {                     // generic method
         return list.get(0);
     }
 
     public static void main(String[] args) {
-        Fruit fruit = first(List.of(new Fruit("Apple"), new Fruit("Banana")));
-        String word = GenericMethod.<String>first(List.of("ripe", "raw"));
+        Apple apple = first(List.of(new Apple(180), new Apple(150)));
+        Fruit fruit = GenericMethod.<Fruit>first(List.of(new Banana(120), apple));
 
+        System.out.println(apple);
         System.out.println(fruit);
-        System.out.println(word);
-        System.out.println(new Label(42).text);
+        System.out.println(new Label(apple).text);
     }
 }
 ```
 
 ```text
-Fruit[name=Apple]
-ripe
-Label: 42
+Apple(180g)
+Banana(120g)
+Label: Washed Apple(180g)
 ```
 
 **Explanation:** In the first call, the compiler infers that `T` is `Fruit`. In the second call, the type argument is
@@ -270,39 +421,13 @@ the bound. Java supports:
 3. Recursive bounds: `<T extends Comparable<? super T>>`
 
 ```java
+import java.util.Collection;
 import java.util.List;
 
 public class BoundedTypes {
-    static class Fruit implements Comparable<Fruit> {
-        final String name;
-        final int grams;
-
-        Fruit(String name, int grams) {
-            this.name = name;
-            this.grams = grams;
-        }
-
-        @Override
-        public int compareTo(Fruit other) { return Integer.compare(grams, other.grams); }
-
-        @Override
-        public String toString() { return name + "(" + grams + "g)"; }
-    }
-
-    interface Washable { String wash(); }
-
-    static class Apple extends Fruit implements Washable {
-        Apple(int grams) { super("Apple", grams); }
-
-        @Override
-        public String wash() { return "Washed " + this; }
-    }
-
-    // Upper bound
-    static <T extends Fruit> int totalGrams(List<T> fruits) {
-        int total = 0;
-        for (T fruit : fruits) total += fruit.grams;
-        return total;
+    // Upper bound: T links both parameters to the return type
+    static <T extends Fruit> T bigger(T first, T second) {
+        return first.grams() >= second.grams() ? first : second;
     }
 
     // Multiple bounds
@@ -311,17 +436,18 @@ public class BoundedTypes {
     }
 
     // Recursive bound
-    static <T extends Comparable<? super T>> T largest(List<T> items) {
-        T best = items.get(0);
+    static <T extends Comparable<? super T>> T largest(Collection<? extends T> items) {
+        T best = null;
         for (T item : items)
-            if (item.compareTo(best) > 0) best = item;
+            if (best == null || item.compareTo(best) > 0) best = item;
         return best;
     }
 
     public static void main(String[] args) {
         List<Apple> apples = List.of(new Apple(180), new Apple(150));
 
-        System.out.println("Total: " + totalGrams(apples));
+        Apple winner = bigger(apples.get(0), apples.get(1));   // an Apple, not just a Fruit
+        System.out.println("Bigger: " + winner);
         washAll(apples);
         System.out.println("Heaviest: " + largest(apples));
     }
@@ -329,7 +455,7 @@ public class BoundedTypes {
 ```
 
 ```text
-Total: 330
+Bigger: Apple(180g)
 Washed Apple(180g)
 Washed Apple(150g)
 Heaviest: Apple(180g)
@@ -338,27 +464,97 @@ Heaviest: Apple(180g)
 **Explanation:** `Apple` does not implement `Comparable<Apple>`; it inherits `Comparable<Fruit>` from its parent. The
 `? super T` part of the recursive bound accepts this.
 
-## Invariance
+```{note}
+A type parameter that appears only once in a method signature can usually be replaced by a wildcard. For example,
+write `int totalGrams(List<? extends Fruit> fruits)` rather than `<T extends Fruit> int totalGrams(List<T> fruits)`.
+`washAll()` keeps `T` because a wildcard cannot have multiple bounds.
+```
 
-Generic types are **invariant**. An `Apple` is a `Fruit`, but a `List<Apple>` is not a `List<Fruit>`. Arrays, in
-contrast, are **covariant**, so the same mistake is found only at runtime.
+### Recursive Bounds and Enums
+
+Every enum type `E` extends `Enum<E>`, and `Enum` is declared as `Enum<E extends Enum<E>>`. The bound says that `E`
+is a type that can be compared only with its own kind.
+
+```java
+public class RecursiveBound {
+    enum Ripeness { GREEN, RIPE, OVERRIPE }
+
+    static <E extends Enum<E>> E next(E value) {
+        E[] all = value.getDeclaringClass().getEnumConstants();
+        return all[(value.ordinal() + 1) % all.length];
+    }
+
+    public static void main(String[] args) {
+        Banana banana = new Banana(120);
+        System.out.println(banana + " becomes " + next(Ripeness.GREEN));
+        System.out.println(Ripeness.GREEN.compareTo(Ripeness.RIPE) < 0);
+    }
+}
+```
+
+```text
+Banana(120g) becomes RIPE
+true
+```
+
+## Comparators
+
+`Comparable` defines the **natural ordering** of a class. A `Comparator<T>` defines any other ordering, without
+changing the class. Methods that accept one usually declare it as `Comparator<? super T>`, so that a comparator of
+fruits can also order apples.
+
+```java
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+public class Comparators {
+    public static void main(String[] args) {
+        Comparator<Fruit> byWeight = Comparator.comparingInt(Fruit::grams);
+        Comparator<Fruit> byName = Comparator.comparing(Fruit::name);
+
+        List<Apple> apples = new ArrayList<>(List.of(
+                new GalaApple(150), new Apple(180), new Apple(150)));
+
+        apples.sort(byWeight.thenComparing(byName));     // Comparator<Fruit> sorts apples
+        System.out.println(apples);
+
+        apples.sort(byWeight.reversed().thenComparing(byName));
+        System.out.println(apples);
+    }
+}
+```
+
+```text
+[Apple(150g), Gala(150g), Apple(180g)]
+[Apple(180g), Apple(150g), Gala(150g)]
+```
+
+## Subtyping and Variance
+
+The **Substitution Principle** says that wherever a value of some type is expected, a value of a subtype may be
+supplied. An `Apple` can be used wherever a `Fruit` is expected. For containers of those types, there are three cases:
+
+| Variance      | Meaning, given that `Apple` is a subtype of `Fruit`           | In Java              |
+|---------------|---------------------------------------------------------------|----------------------|
+| Invariant     | `List<Apple>` and `List<Fruit>` are unrelated.                | Generic types        |
+| Covariant     | `Apple[]` is a subtype of `Fruit[]`.                          | Arrays, `? extends`  |
+| Contravariant | `List<Fruit>` is a subtype of `List<? super Apple>`.          | `? super`            |
+
+Arrays are covariant, so a mistake with them is found only at runtime.
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
 public class Invariance {
-    static class Fruit {}
-    static class Apple extends Fruit {}
-    static class Banana extends Fruit {}
-
     public static void main(String[] args) {
         List<Apple> apples = new ArrayList<>();
         // List<Fruit> fruits = apples;             // compile error
 
         Fruit[] array = new Apple[1];               // allowed for arrays
         try {
-            array[0] = new Banana();
+            array[0] = new Banana(120);
         } catch (ArrayStoreException e) {
             System.out.println("ArrayStoreException: cannot store a Banana in an Apple array");
         }
@@ -394,24 +590,13 @@ import java.util.Collections;
 import java.util.List;
 
 public class Wildcards {
-    static class Fruit {
-        final int grams;
-        Fruit(int grams) { this.grams = grams; }
-
-        @Override
-        public String toString() { return getClass().getSimpleName() + "(" + grams + "g)"; }
-    }
-    static class Apple extends Fruit { Apple(int grams) { super(grams); } }
-    static class GalaApple extends Apple { GalaApple(int grams) { super(grams); } }
-    static class Banana extends Fruit { Banana(int grams) { super(grams); } }
-
     static int count(List<?> list) {                              // unbounded
         return list.size();
     }
 
     static int totalGrams(List<? extends Fruit> source) {         // producer
         int total = 0;
-        for (Fruit fruit : source) total += fruit.grams;
+        for (Fruit fruit : source) total += fruit.grams();
         return total;
     }
 
@@ -420,8 +605,7 @@ public class Wildcards {
     }
 
     static <T> void move(List<? extends T> from, List<? super T> to) {
-        to.addAll(from);
-        // from is only read, to is only written
+        to.addAll(from);                                          // read from, write to
     }
 
     static void swapEnds(List<?> list) {                          // wildcard capture
@@ -450,11 +634,48 @@ public class Wildcards {
 ```text
 Count: 3
 Total: 390
-[Banana(130g), Banana(120g), GalaApple(140g)]
+[Banana(130g), Banana(120g), Gala(140g)]
 ```
 
 **Explanation:** Elements cannot be written back into a `List<?>` directly. The private method `swapHelper()` gives
 the unknown type a name, `E`, which makes the swap possible. This technique is called **wildcard capture**.
+
+```{important}
+Do **not** use a wildcard when a method both reads from and writes to the same structure with the same element type.
+Use an exact type or a type parameter.
+```
+
+### Restrictions on Wildcards
+
+A wildcard cannot appear at the top level in any of these places. Nested wildcards are allowed.
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class WildcardRestrictions {
+    static <T> List<T> emptyShelf() { return new ArrayList<>(); }
+
+    // static class Shelf extends ArrayList<?> {}   // compile error
+    static class Shelves extends ArrayList<List<?>> {
+        private static final long serialVersionUID = 1L;
+    }
+
+    public static void main(String[] args) {
+        // List<?> a = new ArrayList<?>();          // compile error
+        // List<?> b = WildcardRestrictions.<?>emptyShelf();   // compile error
+
+        List<List<?>> shelves = new ArrayList<>();  // nested wildcard
+        shelves.add(List.of(new Apple(180)));
+        shelves.add(List.of(new Banana(120)));
+        System.out.println(shelves);
+    }
+}
+```
+
+```text
+[[Apple(180g)], [Banana(120g)]]
+```
 
 ## Type Erasure
 
@@ -467,11 +688,11 @@ import java.util.List;
 
 public class TypeErasure {
     public static void main(String[] args) {
-        List<String> names = new ArrayList<>();
-        List<Integer> prices = new ArrayList<>();
+        List<Apple> apples = new ArrayList<>();
+        List<Banana> bananas = new ArrayList<>();
 
-        System.out.println(names.getClass() == prices.getClass());
-        System.out.println(names.getClass().getSimpleName());
+        System.out.println(apples.getClass() == bananas.getClass());
+        System.out.println(apples.getClass().getSimpleName());
     }
 }
 ```
@@ -484,6 +705,303 @@ ArrayList
 ```{note}
 The compiler may also generate **bridge methods** so that method overriding keeps working after erasure. For example,
 a class implementing `Comparable<Fruit>` receives a hidden `compareTo(Object)` method.
+```
+
+### Erasure Rules
+
+| Source type                                    | Erasure                  |
+|------------------------------------------------|--------------------------|
+| `List<Apple>`, `List<List<Apple>>`             | `List`                   |
+| `List<Apple>[]`                                | `List[]`                 |
+| `T` with no bound                              | `Object`                 |
+| `T extends Fruit`                              | `Fruit`                  |
+| `T extends Fruit & Washable` (leftmost bound)  | `Fruit`                  |
+| `int`, `Apple`                                 | Unchanged                |
+
+The compiler effectively turns this:
+
+```text
+List<Apple> apples = new ArrayList<>();
+Apple apple = apples.get(0);
+```
+
+into this:
+
+```text
+List apples = new ArrayList();
+Apple apple = (Apple) apples.get(0);
+```
+
+### Bridge Methods
+
+After erasure, `Comparable` declares `compareTo(Object)`, but `Fruit` declares `compareTo(Fruit)`. The compiler
+adds a **bridge method** to connect them. Reflection shows both.
+
+```java
+import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.Comparator;
+
+public class BridgeMethods {
+    public static void main(String[] args) {
+        Arrays.stream(Fruit.class.getDeclaredMethods())
+              .filter(m -> m.getName().equals("compareTo"))
+              .sorted(Comparator.comparing(Method::isBridge))
+              .forEach(m -> System.out.println(
+                      m.getParameterTypes()[0].getSimpleName() + " bridge=" + m.isBridge()));
+    }
+}
+```
+
+```text
+Fruit bridge=false
+Object bridge=true
+```
+
+## Reifiable Types
+
+A type is **reifiable** when it is completely represented at runtime, so erasure removes nothing from it.
+
+| Reifiable                         | Not reifiable                        |
+|-----------------------------------|--------------------------------------|
+| Primitives, such as `int`         | Type variables, such as `T`          |
+| Non-generic types, such as `Apple`| `List<Apple>`                        |
+| Raw types, such as `List`         | `List<? extends Fruit>`              |
+| `List<?>`, `Map<?, ?>`            | `List<? super Apple>`                |
+| Arrays of reifiable types         | Arrays of non-reifiable types        |
+
+Instance tests, array creation, and `catch` clauses need information at runtime, so they are limited by this rule.
+Since Java 16, `instanceof` also accepts a parameterized type when the compiler can prove that the test is safe.
+
+```java
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+
+public class ReifiableTypes {
+    static int size(Object o) {
+        // if (o instanceof List<Apple> list) return list.size();    // compile error
+        if (o instanceof List<?> list) return list.size();           // reifiable
+        return -1;
+    }
+
+    static <T> boolean isList(Collection<T> items) {
+        return items instanceof List<T>;                             // provably safe
+    }
+
+    public static void main(String[] args) {
+        System.out.println(size(new ArrayList<>(List.of(new Apple(180)))));
+        System.out.println(isList(List.of(new Banana(120))));
+    }
+}
+```
+
+```text
+1
+true
+```
+
+## Generics and Arrays
+
+Arrays know their element type at runtime, but generic types do not. For this reason, `new T[10]` and
+`new List<String>[10]` do not compile. An array of `T` can be created in two ways:
+
+1. Copy the type from an existing array, using `array.getClass().getComponentType()`.
+2. Pass a `Class<T>` object to `Array.newInstance()`.
+
+```java
+import java.lang.reflect.Array;
+import java.util.Arrays;
+import java.util.List;
+
+public class GenericArrays {
+    @SuppressWarnings("unchecked")          // safe: the array is created with the element type
+    static <T> T[] toArray(List<T> items, Class<T> type) {
+        T[] result = (T[]) Array.newInstance(type, items.size());
+        for (int i = 0; i < result.length; i++) result[i] = items.get(i);
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")          // unsafe: really an Object[]
+    static <T> T[] wrongArray(int size) {
+        return (T[]) new Object[size];
+    }
+
+    public static void main(String[] args) {
+        // List<Apple>[] baskets = new List<Apple>[10];    // compile error
+
+        Apple[] apples = toArray(List.of(new Apple(180), new Apple(150)), Apple.class);
+        System.out.println(Arrays.toString(apples));
+
+        try {
+            Apple[] broken = wrongArray(2);
+        } catch (ClassCastException e) {
+            System.out.println("ClassCastException: Object[] is not an Apple[]");
+        }
+    }
+}
+```
+
+```text
+[Apple(180g), Apple(150g)]
+ClassCastException: Object[] is not an Apple[]
+```
+
+Two principles prevent these problems:
+
+| Principle             | Rule                                                                            |
+|-----------------------|---------------------------------------------------------------------------------|
+| Truth in Advertising  | An array's runtime type must be a subtype of the erasure of its declared type.  |
+| Indecent Exposure     | Never publicly expose an array whose element type is not reifiable.             |
+
+`wrongArray()` breaks the first principle. The next program shows what happens when the second one is broken: the
+array accepts a list of the wrong type, and the failure appears later.
+
+```java
+import java.util.List;
+
+public class IndecentExposure {
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static List<Apple>[] appleBaskets() {
+        List<Apple>[] baskets = (List<Apple>[]) new List[1];
+        baskets[0] = List.of(new Apple(180));
+        return baskets;                                 // exposed to callers
+    }
+
+    public static void main(String[] args) {
+        List<Apple>[] apples = appleBaskets();
+        List<? extends Fruit>[] fruits = apples;
+        fruits[0] = List.of(new Banana(120));           // no ArrayStoreException
+
+        try {
+            Apple apple = apples[0].get(0);
+        } catch (ClassCastException e) {
+            System.out.println("ClassCastException: a Banana is not an Apple");
+        }
+    }
+}
+```
+
+```text
+ClassCastException: a Banana is not an Apple
+```
+
+## Unchecked Warnings
+
+An **unchecked warning** means that the compiler cannot verify type safety. Remove the cause when possible. If the
+code is known to be safe:
+
+1. Add `@SuppressWarnings("unchecked")` to the smallest possible scope, such as one local variable declaration.
+2. Write a comment that explains why the code is safe.
+
+```java
+import java.util.List;
+
+public class UncheckedWarnings {
+    static List<Apple> asApples(List<Fruit> fruits) {
+        for (Fruit fruit : fruits)
+            if (!(fruit instanceof Apple))
+                throw new IllegalArgumentException("Not an apple: " + fruit);
+
+        @SuppressWarnings("unchecked")      // safe: every element was checked above
+        List<Apple> apples = (List<Apple>) (List<?>) fruits;
+        return apples;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(asApples(List.of(new Apple(180), new GalaApple(150))));
+        try {
+            asApples(List.of(new Apple(180), new Banana(120)));
+        } catch (IllegalArgumentException e) {
+            System.out.println(e.getMessage());
+        }
+    }
+}
+```
+
+```text
+[Apple(180g), Gala(150g)]
+Not an apple: Banana(120g)
+```
+
+```{note}
+The check holds only at the moment of the cast. Both variables refer to the same list, so later changes through the
+original reference are not checked.
+```
+
+## Generics and Exceptions
+
+1. A generic class cannot extend `Throwable`.
+2. A `catch` clause cannot use a type variable.
+3. A `throws` clause **can** use a type variable.
+
+```java
+public class GenericExceptions {
+    static class SpoiledFruitException extends Exception {
+        private static final long serialVersionUID = 1L;
+        SpoiledFruitException(Fruit fruit) { super(fruit + " is spoiled"); }
+    }
+
+    // static class FruitException<T> extends Exception {}   // compile error
+
+    interface Check<X extends Exception> {
+        void run() throws X;
+    }
+
+    static <X extends Exception> void inspect(Check<X> check) throws X {
+        check.run();
+    }
+
+    public static void main(String[] args) {
+        try {
+            GenericExceptions.<SpoiledFruitException>inspect(() -> {
+                throw new SpoiledFruitException(new Banana(120));
+            });
+        } catch (SpoiledFruitException e) {
+            System.out.println(e.getMessage());
+        }
+    }
+}
+```
+
+```text
+Banana(120g) is spoiled
+```
+
+## Generics and Reflection
+
+Generics affect reflection in two ways:
+
+1. `Class<T>` is itself generic. `Apple.class` has the type `Class<Apple>`, so `cast()` needs no explicit cast. There
+   is no `List<String>.class`; only `List.class` exists.
+2. Generic declarations are recorded in the class file, so reflection can read them, even though objects do not
+   carry their type arguments.
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class Reflection {
+    static class Shelf {
+        List<Apple> apples = new ArrayList<>();
+    }
+
+    public static void main(String[] args) throws NoSuchFieldException {
+        Class<Apple> type = Apple.class;
+        Apple apple = type.cast(new Apple(180));
+        System.out.println(apple);
+
+        var field = Shelf.class.getDeclaredField("apples");
+        System.out.println(field.getType().getSimpleName());         // erased type
+        System.out.println(field.getGenericType().getTypeName());    // declared type
+    }
+}
+```
+
+```text
+Apple(180g)
+List
+java.util.List<Apple>
 ```
 
 ## Restrictions on Generics
@@ -508,9 +1026,6 @@ import java.util.List;
 import java.util.function.Supplier;
 
 public class Restrictions {
-    record Apple() {}
-    record Banana() {}
-
     static <T> T create(Supplier<T> supplier) {             // instead of new T()
         return supplier.get();
     }
@@ -523,17 +1038,17 @@ public class Restrictions {
     }
 
     public static void main(String[] args) {
-        System.out.println(create(Apple::new));
+        System.out.println(create(() -> new Apple(180)));
 
-        List<Object> shelf = List.of(new Apple(), new Banana(), new Apple());
+        List<Fruit> shelf = List.of(new Apple(180), new Banana(120), new GalaApple(150));
         System.out.println(onlyType(shelf, Apple.class));
     }
 }
 ```
 
 ```text
-Apple[]
-[Apple[], Apple[]]
+Apple(180g)
+[Apple(180g), Gala(150g)]
 ```
 
 ## Raw Types and Heap Pollution
@@ -547,9 +1062,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class HeapPollution {
-    record Apple() {}
-    record Banana() {}
-
     @SafeVarargs
     static <T> List<T> basketOf(T... fruits) {
         List<T> basket = new ArrayList<>();
@@ -559,10 +1071,10 @@ public class HeapPollution {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static void main(String[] args) {
-        List<Apple> apples = basketOf(new Apple());
+        List<Apple> apples = basketOf(new Apple(180));
 
         List raw = apples;                  // raw type
-        raw.add(new Banana());              // pollutes the list
+        raw.add(new Banana(120));           // pollutes the list
 
         try {
             Apple apple = apples.get(1);    // fails here, far from the cause
@@ -577,6 +1089,17 @@ public class HeapPollution {
 ClassCastException while reading an Apple
 ```
 
+Prefer `List<?>` to the raw type `List` when the element type is unknown:
+
+| Type           | Accepts             | Can add        | Type checked |
+|----------------|---------------------|----------------|--------------|
+| `List`         | Any list            | Anything       | No           |
+| `List<?>`      | Any list            | Only `null`    | Yes          |
+| `List<Object>` | Only `List<Object>` | Any object     | Yes          |
+
+`@SafeVarargs` is allowed only on constructors and on methods that cannot be overridden (`static`, `final`, or
+`private`). It is a promise by the author; the compiler does not verify it.
+
 ```{note}
 Generic varargs can also cause heap pollution. Add `@SafeVarargs` only when the method does not store anything into
 the varargs array or expose it to other code.
@@ -584,11 +1107,15 @@ the varargs array or expose it to other code.
 
 ## Summary
 
-| Concept        | Key point                                         |
-|----------------|---------------------------------------------------|
-| Type parameter | A placeholder for a type, such as `T`.            |
-| Bounded type   | `extends` limits the allowed type arguments.      |
-| Invariance     | `List<Apple>` is not a `List<Fruit>`.             |
-| Wildcards      | Producer `extends`, consumer `super`.             |
-| Type erasure   | Type arguments are mostly unavailable at runtime. |
-| Raw types      | Avoid them in new code.                           |
+| Concept         | Key point                                        |
+|-----------------|--------------------------------------------------|
+| Type parameter  | A placeholder for a type, such as `T`.           |
+| Bounded type    | `extends` limits the allowed type arguments.     |
+| Invariance      | `List<Apple>` is not a `List<Fruit>`.            |
+| Wildcards       | Producer `extends`, consumer `super`.            |
+| Type erasure    | Type arguments are mostly unavailable at runtime. |
+| Raw types       | Avoid them in new code.                          |
+| Reifiable type  | A type fully known at runtime.                   |
+| Arrays          | Avoid arrays of non-reifiable types.             |
+| Unchecked cast  | Suppress narrowly, and explain why it is safe.   |
+| Comparator      | Declare it as `Comparator<? super T>`.           |
