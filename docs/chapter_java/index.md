@@ -7,5 +7,7 @@ java-interface
 java-lambda
 java-streams
 java-generics
+java-exceptions
+java-collections
 java-concurrency
 ```
