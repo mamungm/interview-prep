@@ -522,6 +522,198 @@ The design process for a thread‐safe class should include these three basic el
 2. Identify the invariants that constrain the state variables;
 3. Establish a policy for managing concurrent access to the object's state.
 
+## Task Execution
+
+### Executing Tasks in Threads
+
+The first step in organizing a program around task execution is identifying sensible task boundaries. 
+Ideally, tasks are independent activities: work that doesn't depend on the state, result, or side effects of 
+other tasks. Independence facilitates concurrency, as independent tasks can be executed in parallel if there 
+are adequate processing resources.
+
+Server applications should exhibit both good throughput and good responsiveness under normal load. Application
+providers want applications to support as many users as possible, so as to reduce provisioning costs per user; 
+users want to get their response quickly. Further, applications should exhibit graceful degradation as they 
+become overloaded, rather than simply falling over under heavy load. Choosing good task boundaries, coupled 
+with a sensible task execution policy, can help achieve these goals.
+
+### Executing Tasks Sequentially
+
+There are a number of possible policies for scheduling tasks within an application, some of which exploit the 
+potential for concurrency better than others. The simplest is to execute tasks sequentially in a single thread. 
+`SingleThreadWebServer` processes its tasks ‐ HTTP requests arriving on port 80 ‐ sequentially.
+
+```java
+class SingleThreadWebServer {
+    public static void main(String[] args) throws IOException {
+        ServerSocket socket = new ServerSocket(80);
+        while (true) {
+            Socket connection = socket.accept();
+            handleRequest(connection);
+        }
+    }
+}
+```
+
+`SingleThreadedWebServer` is simple and theoretically correct, but would perform poorly in production because 
+it can handle only one request at a time. The main thread alternates between accepting connections and 
+processing the associated request. While the server is handling a request, new connections must wait until it 
+finishes the current request and calls `accept` again. This might work if request processing were so fast 
+that `handleRequest` effectively returned immediately, but this doesn't describe any web server in the real 
+world.
+
+### Explicitly Creating Threads for Tasks
+
+A more responsive approach is to create a new thread for servicing each request, as shown in `ThreadPerTaskWebServer`.
+
+```java
+class ThreadPerTaskWebServer {
+    public static void main(String[] args) throws IOException {
+        ServerSocket socket = new ServerSocket(80);
+        while (true) {
+            Socket connection = socket.accept();
+            new Thread(() -> handleRequest(connection)).start();
+        }
+    }
+}
+```
+
+`ThreadPerTaskWebServer` is similar in structure to the single‐threaded version ‐ the main thread still 
+alternates between accepting an incoming connection and dispatching the request. The difference is that for 
+each connection, the main loop creates a new thread to process the request instead of processing it within the 
+main thread. This has three main consequences:
+1. Task processing is offloaded from the main thread, enabling the main loop to resume waiting for the next
+incoming connection more quickly. This enables new connections to be accepted before previous requests
+complete, improving responsiveness.
+2. Tasks can be processed in parallel, enabling multiple requests to be serviced simultaneously. This may 
+improve throughput if there are multiple processors, or if tasks need to block for any reason such as I/O 
+completion, lock acquisition, or resource availability.
+3. Task‐handling code must be thread‐safe, because it may be invoked concurrently for multiple tasks.
+
+Under light to moderate load, the thread‐per‐task approach is an improvement over sequential execution. 
+As long as the request arrival rate does not exceed the server's capacity to handle requests, this approach 
+offers better responsiveness and throughput.
+
+### Disadvantages of Unbounded Thread Creation
+
+Thread-per-task works in prototypes but fails in production for three reasons:
+
+1. **Lifecycle overhead:** Creating and tearing down threads costs time and JVM/OS work. For frequent, 
+lightweight requests, that cost adds up.
+2. **Resource consumption:** Active threads use memory. More runnable threads than CPUs means idle threads, 
+GC pressure, and CPU contention. Past the point where the CPUs are busy, extra threads hurt performance.
+3. **Stability:** The number of threads is limited by the platform, JVM settings, and stack size. Hitting the 
+limit usually causes an `OutOfMemoryError`, which is risky to recover from.
+
+The core problem is that nothing bounds thread creation except incoming request rate. Heavy traffic, from a 
+malicious user or just many ordinary ones, can crash the server. The fix is to cap the thread count (for 
+example with a thread pool) and test that the cap holds under load.
+
+## The Executor Framework
+
+Tasks are logical units of work, and threads are a mechanism by which tasks can run asynchronously. We've 
+examined two policies for executing tasks using threads ‐ execute tasks sequentially in a single thread, and 
+execute each task in its own thread. Both have serious limitations: the sequential approach suffers from poor 
+responsiveness and throughput, and the thread‐per‐task approach suffers from poor resource management.
+
+We use bounded queues to prevent an overloaded application from running out of memory.
+Thread pools offer the same benefit for thread management, and `java.util.concurrent` provides a flexible 
+thread pool implementation as part of the `Executor` framework. The primary abstraction for task execution in 
+the Java class libraries is not Thread, but Executor.
+
+```java
+public interface Executor {
+    void execute(Runnable command);
+}
+```
+
+`Executor` may be a simple interface, but it forms the basis for a flexible and powerful framework for 
+asynchronous task execution that supports a wide variety of task execution policies. It provides a standard 
+means of decoupling task submission from task execution, describing tasks with Runnable. The `Executor` 
+implementations also provide lifecycle support and hooks for adding statistics gathering, application 
+management, and monitoring. Executor is based on the producer‐consumer pattern, where activities that submit 
+tasks are the producers (producing units of work to be done) and the threads that execute tasks are the 
+consumers (consuming those units of work). Using an Executor is usually the easiest path to implementing a 
+producer‐consumer design in your application.
+
+### Example: Web Server Using Executor
+
+Building a web server with an `Executor` is easy. `TaskExecutionWebServer` replaces the hard‐coded thread
+creation with an `Executor`. In this case, we use one of the standard `Executor` implementations, a fixed‐size 
+thread pool with 100 threads.
+
+In `TaskExecutionWebServer`, submission of the request‐handling task is decoupled from its execution using an
+`Executor`, and its behavior can be changed merely by substituting a different `Executor` implementation. Changing
+`Executor` implementations or configuration is far less invasive than changing the way tasks are submitted; `Executor`
+configuration is generally a one‐time event and can easily be exposed for deployment‐time configuration, whereas task
+submission code tends to be strewn throughout the program and harder to expose.
+
+```java
+public class TaskExecutionWebServer {
+    private static final int NTHREADS = 100;
+    private final Executor executor = Executors.newFixedThreadPool(NTHREADS);
+    
+    public static void main(String[] args) throws IOException {
+        ServerSocket socket = new ServerSocket(80);
+        while (true) {
+            final Socket connection = socket.accept();
+            Runnable task = new Runnable() {
+                public void run() {
+                    processRequest(connection);
+                }
+            };
+            executor.execute(task);
+        }
+    }
+}
+```
+
+We can easily modify `TaskExecutionWebServer` to behave like `ThreadPer-TaskWebServer` by substituting an 
+`Executor` that creates a new thread for each request. Writing such an `Executor` is trivial, as shown in 
+`ThreadPerTaskExecutor`.
+
+```java
+public class ThreadPerTaskExecutor implements Executor {
+    public void execute(Runnable r) {
+        new Thread(r).start();
+    }
+}
+```
+
+Similarly, it is also easy to write an `Executor` that would make `TaskExecutionWebServer` behave like the 
+single threaded version, executing each task synchronously before returning from execute, as shown in
+`WithinThreadExecutor`.
+
+```java
+public class WithinThreadExecutor implements Executor {
+    public void execute(Runnable r) {
+        r.run();
+    }
+}
+```
+
+### Execution Policies
+
+The value of decoupling submission from execution is that it lets you easily specify, and subsequently change 
+without great difficulty, the execution policy for a given class of tasks. An execution policy specifies the 
+"what, where, when, and how" of task execution, including:
+1. In what thread will tasks be executed?
+2. In what order should tasks be executed (FIFO, LIFO, priority order)?
+3. How many tasks may execute concurrently?
+4. How many tasks may be queued pending execution?
+5. If a task has to be rejected because the system is overloaded, which task should be selected as the victim, and
+how should the application be notified?
+6. What actions should be taken before or after executing a task?
+
+Execution policies are a resource management tool, and the optimal policy depends on the available computing
+resources and your quality‐of‐service requirements. By limiting the number of concurrent tasks, you can ensure that the
+application does not fail due to resource exhaustion or suffer performance problems due to contention for scarce
+resources. Separating the specification of execution policy from task submission makes it practical to select an
+execution policy at deployment time that is matched to the available hardware.
+
+Whenever you see code of the form: `new Thread(runnable).start()` and you think you might at some point want a more 
+flexible execution policy, seriously consider replacing it with the use of an `Executor`.
+
 ## Code
 
 ```{code-cell} ipython3
