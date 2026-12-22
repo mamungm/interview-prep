@@ -11,89 +11,78 @@ kernelspec:
 
 # Java Concurrency
 
-This page is a template for a section. Prose, math, and code live in one
-Markdown file. The code cells below run on every build.
+## Concurrency Basics
 
-## Concurrency basics
+### Thread Safety
 
-### Non-thread-safe code
+Code is **thread-safe** if it behaves correctly when multiple threads run it, however their execution interleaves: no corrupted data, lost updates or unpredictable results.
+
+**Not thread-safe:**
 
 ```java
 public class Counter {
     private int count = 0;
 
-    public void increment() {
-        count++;
-    }
+    public void increment() { count++; }
 
-    public int getCount() {
-        return count;
-    }
+    public int getCount() { return count; }
 }
 ```
 
 ![Non-thread-safe](image/threadsafe_nonthreadsafe.png)
 
-### Thread-safe code
+**Thread-safe:**
 
 ```java
 public class SafeCounter {
     private int count = 0;
 
-    public synchronized void increment() {
-        count++;
-    }
+    public synchronized void increment() { count++; }
 
-    public synchronized int getCount() {
-        return count;
-    }
+    public synchronized int getCount() { return count; }
 }
 ```
 
-Thread safety means code behaves correctly when multiple threads run it at the same time, with no corrupted data, lost updates, or unpredictable results, regardless of how the threads' execution interleaves.
+**Stateless objects are always thread-safe**, since they have no mutable state to corrupt:
 
 ```java
 public class StatelessFactorizer implements Servlet {
-    public void service(ServletRequest req, Servletresponse resp) {
+    public void service(ServletRequest req, ServletResponse resp) {
         BigInteger i = extractFromRequest(req);
         BigInteger[] factors = factor(i);
-        encodeIntoresponse(resp, factors);
+        encodeIntoResponse(resp, factors);
     }
 }
 ```
 
-Stateless objects are always thread-safe. They do not have any mutable state that can be corrupted by concurrent access.
-
 ### Atomicity
 
-Atomicity means an operation either completes entirely or doesn't happen at all, and no other thread or process can see it half-done.
+An **atomic** operation completes entirely or not at all, and no other thread can see it half-done.
+
+`count++` is **not** atomic: it is three steps (read, add, write), and another thread can slip in between them.
 
 ```java
 public class UnsafeCountingFactorizer implements Servlet {
     private long count = 0;
 
-    public long getCount() {
-        return count;
-    }
+    public long getCount() { return count; }
 
-    public void service(ServletRequest req, Servletresponse resp) {
+    public void service(ServletRequest req, ServletResponse resp) {
         BigInteger i = extractFromRequest(req);
         BigInteger[] factors = factor(i);
-        count++;
-        encodeIntoresponse(resp, factors);
+        count++;   // not atomic
+        encodeIntoResponse(resp, factors);
     }
 }
 ```
 
-In concurrency, count++ is not atomic because it's three steps (read, add, write), and another thread can slip in between them. An atomic operation executes as a single, uninterruptible unit.
+### Race Conditions
 
-### Race conditions
+A race condition exists when correctness depends on the timing or interleaving of threads, i.e. on lucky timing. The most common type is **check-then-act**: a possibly stale observation decides what to do next.
 
-A race condition occurs when the correctness of a computation depends on the relative timing or interleaving of multiple threads by the runtime; in other words, when getting the right answer relies on lucky timing. The most common type of race condition is check-then-act, where a potentially stale observation is used to make a decision on what to do next.
+*Example:* two threads read the same value, increment it and write it back, so one update is lost.
 
-Example: Two threads read the same value of a variable, then both increment it and write it back. The final value is only correct if one thread happens to run before the other.
-
-### Race conditions in Lazy Initialization
+#### Race Condition in Lazy Initialization
 
 ```java
 public class LazyInit {
@@ -101,7 +90,7 @@ public class LazyInit {
 
     public ExpensiveObject getInstance() {
         if (instance == null) {
-            instance = new ExpensiveObject(); // This is a race condition
+            instance = new ExpensiveObject(); // race condition
         }
         return instance;
     }
@@ -110,13 +99,16 @@ public class LazyInit {
 
 <details>
 <summary>Details</summary>
-LazyInit has race conditions that can undermine its correctness. Say that threads A and B execute getInstance at the same time. A sees that instance is null, and instantiates a new ExpensiveObject. B also checks if instance is null. Whether instance is null at this point depends unpredictably on timing, including the vagaries of scheduling and how long A takes to instantiate the ExpensiveObject and set the instance field. If instance is null when B examines it, the two callers to getInstance may receive two different results, even though getInstance is always supposed to return the same instance.
-<br>
-<br>
-Like most concurrency errors, race conditions don't always result in failure: some unlucky timing is also required. But race conditions can cause serious problems. If LazyInit is used to instantiate an application-wide registry, having it return different instances from multiple invocations could cause registrations to be lost or multiple activities to have inconsistent views of the set of registered objects.
+
+Threads A and B call `getInstance` together. A sees `null` and creates an `ExpensiveObject`. Whether B also sees `null` depends on scheduling and on how long A takes to create the object and set the field. If B does, the two callers may get **different instances**, although `getInstance` should always return the same one.
+
+Race conditions don't always cause failure, since unlucky timing is also required, but the damage can be serious. If `LazyInit` creates an application-wide registry, multiple instances could lose registrations or give activities inconsistent views of the registered objects.
+
 </details>
-<br>
-To fix the <code>UnsafeCountingFactorizer</code>, we can make the count variable an <code>AtomicLong</code>, which provides atomic operations for incrementing and getting the value.
+
+#### Fix for the Counting Factorizer: `AtomicLong`
+
+`AtomicLong` provides atomic increment and read operations.
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -124,9 +116,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class SafeCountingFactorizer implements Servlet {
     private final AtomicLong count = new AtomicLong(0);
 
-    public long getCount() {
-        return count.get();
-    }
+    public long getCount() { return count.get(); }
 
     public void service(ServletRequest req, ServletResponse resp) {
         BigInteger i = extractFromRequest(req);
@@ -137,17 +127,14 @@ public class SafeCountingFactorizer implements Servlet {
 }
 ```
 
-### Intrinsic lock
+## Locking
 
-Java provides a built‐in locking mechanism for enforcing atomicity: the <code>synchronized</code> block.
-A <code>synchronized</code> block has two parts:
+### Intrinsic Locks (`synchronized`)
 
-1. A **reference to an object** that will serve as the lock
-2. A **block of code** to be guarded by that lock.
+A `synchronized` block is Java's built-in way to enforce atomicity. It has two parts:
 
-A <code>synchronized</code> method is shorthand for a <code>synchronized</code> block that spans an entire method
-body, and whose lock is the object on which the method is being invoked. (Static synchronized methods use the Class
-object for the lock.)
+1. A **reference to an object** that serves as the lock
+2. A **block of code** guarded by that lock
 
 ```java
 synchronized (lock) {
@@ -155,24 +142,16 @@ synchronized (lock) {
 }
 ```
 
+A `synchronized` method is shorthand for a block spanning the whole method, locked on the invoking object (static methods lock on the `Class` object).
+
 <details>
 <summary>Details</summary>
-Every Java object can implicitly act as a lock for purposes of synchronization; these built‐in locks are called intrinsic locks
-or monitor locks. The lock is automatically acquired by the executing thread before entering a <code>synchronized</code> block and
-automatically released when control exits the <code>synchronized</code> block, whether by the normal control path or by throwing
-an exception out of the block. The only way to acquire an intrinsic lock is to enter a <code>synchronized</code> block or method
-guarded by that lock.
-<br>
-<br>
-Intrinsic locks in Java act as mutexes (or mutual exclusion locks), which means that at most one thread may own the
-lock. When thread A attempts to acquire a lock held by thread B, A must wait, or block, until B releases it. If B never
-releases the lock, A waits forever.
-<br>
-<br>
-Since only one thread at a time can execute a block of code guarded by a given lock, the <code>synchronized</code> blocks guarded
-by the same lock execute atomically with respect to one another. In the context of concurrency, atomicity means the
-same thing as it does in transactional applications ‐ that a group of statements appear to execute as a single, indivisible unit.
-No thread executing a <code>synchronized</code> block can observe another thread to be in the middle of a synchronized block guarded by the same lock.
+
+- Every Java object can act as a lock, called an **intrinsic** or **monitor lock**.
+- The lock is acquired on entering the block and released on exit, whether normally or by exception. Entering a block or method guarded by it is the only way to acquire it.
+- It is a **mutex**: only one thread owns it at a time. If A wants a lock held by B, A blocks until B releases it, forever if B never does.
+- Blocks guarded by the same lock are therefore atomic with respect to each other: as in transactions, the statements appear to run as one indivisible unit.
+
 </details>
 
 ```java
@@ -180,15 +159,11 @@ public class SynchronizedFactorizer implements Servlet {
     private BigInteger lastNumber;
     private BigInteger[] lastFactors;
 
-    public synchronized void service(ServletRequest req,
-        ServletResponse resp)
-    {
+    public synchronized void service(ServletRequest req, ServletResponse resp) {
         BigInteger i = extractFromRequest(req);
-        if (i.equals(lastNumber))
-        {
+        if (i.equals(lastNumber)) {
             encodeIntoResponse(resp, lastFactors);
-        }
-        else {
+        } else {
             BigInteger[] factors = factor(i);
             lastNumber = i;
             lastFactors = factors;
@@ -198,20 +173,20 @@ public class SynchronizedFactorizer implements Servlet {
 }
 ```
 
-This is unacceptably poor responsive, because the entire service method is synchronized, so only one thread can execute it at a time. A better approach is to synchronize only the critical section of code that accesses shared state.
+This is thread-safe but **responds very poorly**: only one thread can run `service` at a time, defeating the servlet framework's concurrent request handling. While one large number is being factored, other clients wait and extra CPUs may sit idle. Synchronize only the code that touches shared state (see [Liveness and Performance](#liveness-and-performance)).
 
-### Reentrant lock
+### `ReentrantLock`
 
-A <code>ReentrantLock</code> is a mutual exclusion lock (most commonly in Java's <code>java.util.concurrent.locks</code> package) that a thread can acquire multiple times without deadlocking itself. Each acquisition increments an internal hold count, and the lock is released only when a matching number of <code>unlock()</code> calls bring the count back to zero.
+A mutual exclusion lock (in `java.util.concurrent.locks`) that the same thread can acquire repeatedly without deadlocking itself. Each `lock()` increments a hold count; the lock is released when matching `unlock()` calls bring it to zero.
 
-#### Key features
-
-1. **Reentrancy:** A thread that already owns the lock can re-enter it (such as in recursive calls or nested locked methods) and check its count with getHoldCount().
-2. **Explicit Locking:** Requires calling lock() before a critical section and unlock() in a finally block to prevent leaks on exceptions.
-3. **Non-blocking & Timed Attempts:** Supports tryLock() and tryLock(timeout, unit) so threads do not have to wait indefinitely.
-4. **Interruptible Waiting:** Allows lockInterruptibly() so a waiting thread can be interrupted while blocked.
-5. **Optional Fairness:** new ReentrantLock(true) favors the longest-waiting thread under contention, whereas the default (false) prioritizes higher throughput over strict ordering.
-6. **Condition Variables:** Supports newCondition() for multiple wait/signal queues per lock.
+| Feature                | Description                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| Reentrancy             | Owner can re-acquire (recursion, nested locked methods); see `getHoldCount()`   |
+| Explicit locking       | Call `lock()`, and `unlock()` in `finally` so exceptions don't leak the lock    |
+| Non-blocking and timed | `tryLock()` and `tryLock(timeout, unit)` avoid waiting indefinitely             |
+| Interruptible waiting  | `lockInterruptibly()` lets a blocked thread be interrupted                      |
+| Optional fairness      | `new ReentrantLock(true)` favors the longest waiter; default favors throughput  |
+| Condition variables    | `newCondition()` gives multiple wait/signal queues per lock                     |
 
 ```java
 import java.util.concurrent.locks.ReentrantLock;
@@ -231,29 +206,21 @@ public class Counter {
 }
 ```
 
-#### ReentrantLock vs. synchronized
+**`synchronized` or `ReentrantLock`?**
 
-1. Use <code>synchronized</code> for simple mutual exclusion where automatic release and concise syntax are enough.
-2. Use <code>ReentrantLock</code> when you need timeouts, tryLock(), interruptible lock acquisition, fair ordering, or separate Condition queues.
+- `synchronized`: simple mutual exclusion, with automatic release and concise syntax
+- `ReentrantLock`: timeouts, `tryLock()`, interruptible acquisition, fairness or separate `Condition` queues
 
 ### Guarding State with Locks
 
-For each mutable state variable that may be accessed by more than one thread, all accesses (**not only writes but also reads**) to that variable must be
-performed with the same lock held. In this case, we say that the variable is guarded by that lock.
-
-Every shared, mutable variable should be guarded by exactly one lock. Make it clear to maintainers which lock that is. A common locking convention is to encapsulate all mutable state within an object and to protect it from concurrent
-access by synchronizing any code path that accesses mutable state using the object's intrinsic lock.
-
-For every invariant that involves more than one variable, all the variables involved in that invariant must be guarded by
-the same lock.
+- Every access to a shared mutable variable (**reads as well as writes**) must hold the same lock. The variable is then *guarded by* that lock.
+- Guard each such variable with exactly one lock, and make clear to maintainers which one.
+- A common convention: encapsulate mutable state in an object and synchronize every access on its intrinsic lock.
+- All variables in one invariant must be guarded by the **same** lock.
 
 ### Liveness and Performance
 
-Because <code>service</code> is synchronized, only one thread may execute it at once. This subverts the intended use of the servlet
-framework ‐ that servlets be able to handle multiple requests simultaneously ‐ and can result in frustrated users if the
-load is high enough. If the servlet is busy factoring a large number, other clients have to wait until the current request is
-complete before the servlet can start on the new number. If the system has multiple CPUs, processors may remain idle
-even if the load is high.
+`CachedFactorizer` uses two short `synchronized` blocks: one for the check-then-act on the cache, one for updating the cached number and factors. The slow factoring runs outside the lock.
 
 ```java
 @ThreadSafe
@@ -291,31 +258,13 @@ public class CachedFactorizer implements Servlet {
 }
 ```
 
-<code>CachedFactorizer</code> restructures the servlet to use two separate synchronized blocks, each limited to a
-short section of code. One guards the check‐then‐act sequence that tests whether we can just return the cached result,
-and the other guards updating both the cached number and the cached factors.
-
 ## Sharing Objects
 
-We have seen how synchronized blocks and methods can ensure that operations execute atomically, but it is a
-common misconception that synchronized is only about atomicity or demarcating "critical sections". Synchronization
-also has another significant, and subtle, aspect: memory visibility. We want not only to prevent one thread from
-modifying the state of an object when another is using it, but also to ensure that when a thread modifies the state of an
-object, other threads can actually see the changes that were made. But without synchronization, this may not happen.
-You can ensure that objects are published safely either by using explicit synchronization or by taking advantage of the
-synchronization built into library classes.
+Synchronization is not only about atomicity. It also provides **memory visibility**: ensuring that one thread's changes are actually seen by others.
 
 ### Visibility
 
-When a thread modifies the state of an object, other threads may not see the updated state unless the object is
-published safely. Safe publication means that an object is made visible to other threads in a way that guarantees that they will see the most up-to-date state of the object. This can be achieved through synchronization, volatile variables, or using thread-safe data structures.
-
-<code>NoVisibility</code> illustrates what can go wrong when threads share data without synchronization. Two
-threads, the main thread and the reader thread, access the shared variables ready and number. The main thread starts
-the reader thread and then sets number to 42 and ready to true. The reader thread spins until it sees ready is true, and
-then prints out number. While it may seem obvious that NoVisibility will print 42, it is in fact possible that it will print
-zero, or never terminate at all! Because it does not use adequate synchronization, there is no guarantee that the values
-of ready and number written by the main thread will be visible to the reader thread.
+Without synchronization, other threads may not see a modification. **Safe publication** makes an object visible to other threads with its up-to-date state, using synchronization, `volatile`, or thread-safe library classes.
 
 ```java
 public class NoVisibility {
@@ -329,6 +278,7 @@ public class NoVisibility {
             System.out.println(number);
         }
     }
+
     public static void main(String[] args) {
         new ReaderThread().start();
         number = 42;
@@ -337,22 +287,18 @@ public class NoVisibility {
 }
 ```
 
-`NoVisibility` could loop forever because the value of `ready` might never become visible to the reader thread. Even
-more strangely, `NoVisibility` could print zero because the write to ready might be made visible to the reader thread
-before the write to number, a phenomenon known as reordering. There is no guarantee that operations in one thread
-will be performed in the order given by the program, as long as the reordering is not detectable from within that thread
-‐ even if the reordering is apparent to other `threads`. When the main thread writes first to `number` and then to done
-without synchronization, the reader thread could see those writes happen in the opposite order ‐ or not at all.
+This may print 42, but it may also:
 
-Fortunately, there's an easy way to avoid these complex issues: always use the proper synchronization whenever data is shared across threads.
+- **Loop forever:** the reader never sees `ready` become `true`
+- **Print 0:** the reader sees `ready` before `number`, due to **reordering**
+
+Operations need not happen in program order, as long as the thread doing them can't tell, even if other threads can.
+
+**Fix:** always synchronize properly when sharing data across threads.
 
 ### Stale Data
 
-In `NoVisibility` when the reader thread examines ready, it may see an out‐of‐date value. Unless synchronization is used
-every time a variable is accessed, it is possible to see a stale value for that variable. Worse, staleness is not all‐or-nothing:
-a thread can see an up‐to‐date value of one variable but a stale value of another variable that was written first.
-
-#### Non-thread-safe Mutable Integer Holder
+Unless every access is synchronized, a thread can read an out-of-date value. Staleness is not all-or-nothing: you may see a new value of one variable and a stale value of another written before it.
 
 ```java
 @NotThreadSafe
@@ -361,11 +307,7 @@ public class MutableInteger {
     public int get() { return value; }
     public void set(int value) { this.value = value; }
 }
-```
 
-#### Thread-safe Mutable Integer Holder
-
-```java
 @ThreadSafe
 public class SynchronizedInteger {
     @GuardedBy("this") private int value;
@@ -376,105 +318,78 @@ public class SynchronizedInteger {
 
 ### Non-atomic 64-bit Operations
 
-The Java Memory Model requires fetch and store operations to be atomic, but for nonvolatile `long` and `double` variables, the JVM is permitted to treat a 64‐bit read or write as two separate 32‐
-bit operations. If the reads and writes occur in different threads, it is therefore possible to read a nonvolatile `long` and get back the high 32 bits of one value and the low 32 bits of another.
-Thus, even if you don't care about stale values, it is not safe to use shared mutable `long` and `double` variables in multithreaded programs unless they are declared
-`volatile` or guarded by a lock.
+Reads and writes are normally atomic, but for non-volatile `long` and `double` the JVM may split them into two 32-bit operations. A thread could read the high half of one value and the low half of another. Shared mutable `long`/`double` variables must be `volatile` or lock-guarded.
 
 ### Locking and Visibility
 
-Intrinsic locking can be used to guarantee that one thread sees the effects of another in a predictable manner.
-When thread A executes a `synchronized` block, and subsequently thread B enters a
-`synchronized` block guarded by the same lock, the values of variables that were visible to A prior to releasing the lock
-are guaranteed to be visible to B upon acquiring the lock. In other words, everything A did in or prior to a synchronized
-block is visible to B when it executes a `synchronized` block guarded by the same lock. Without synchronization, there is
-no such guarantee.
+If thread A leaves a `synchronized` block and thread B then enters one guarded by the **same lock**, B sees everything A did in or before its block. Without synchronization there is no such guarantee.
 
-![Non-thread-safe](image/visibility_guarantees_for_synchronization.png)
+![Visibility guarantees for synchronization](image/visibility_guarantees_for_synchronization.png)
 
 ### Volatile Variables
 
-The `volatile` keyword in Java is used to indicate that a variable's value will be modified by different
-threads. When a variable is declared as `volatile`, it ensures that all threads see the most up-to-date
-value of the variable. This is particularly important for variables that are accessed by multiple threads,
-as it prevents the issues of stale data and non-atomic operations.
-
-Volatile variables are not cached in registers or in caches where they are hidden from other
-processors, so a read of a volatile variable always returns the most recent write by any thread.
-
-It is not recommend relying too heavily on volatile variables for visibility; code that
-relies on volatile variables for visibility of arbitrary state is more fragile and harder to understand than code that uses
-locking.
+A `volatile` variable is not cached where other processors can't see it, so a read returns the most recent write by any thread.
 
 ```java
 public class VolatileExample {
     private volatile boolean flag = false;
 
-    public void setFlag() {
-        flag = true;
-    }
+    public void setFlag() { flag = true; }
 
-    public boolean getFlag() {
-        return flag;
-    }
+    public boolean getFlag() { return flag; }
 }
 ```
 
-The semantics of `volatile` are not strong enough to make the increment operation (count++) atomic.
-Locking can guarantee both visibility and atomicity; volatile variables can only guarantee visibility.
+- **Locking** guarantees visibility **and** atomicity
+- **`volatile`** guarantees visibility, but does **not** make compound actions like `count++` atomic
+- Don't rely heavily on it: such code is more fragile and harder to understand than locking
 
-You can use volatile variables only when all the following criteria are met:
+Use `volatile` only when **all** of these hold:
 
-1. Writes to the variable do not depend on its current value, or you can ensure that only a single thread ever
-   updates the value;
-2. The variable does not participate in invariants with other state variables; and
-3. Locking is not required for any other reason while the variable is being accessed.
+1. Writes don't depend on the current value, or only one thread ever writes
+2. The variable is not part of an invariant with other state variables
+3. Locking isn't needed for any other reason while accessing it
 
 ## Immutability
 
-An immutable object is an object whose state cannot be modified after it is created.
-Immutable objects are always thread‐safe, their invariants are established by the constructor.
-Immutability is not equivalent to simply declaring all fields of an object `final`.
-An object whose fields are all `final` may still be mutable, since final fields can hold references
-to mutable objects.
+An immutable object's state cannot change after construction. It is **always thread-safe**, with invariants established by the constructor.
+
 An object is immutable if:
 
 1. Its state cannot be modified after construction
-2. All its fields are `final` and
-3. It is properly constructed (the `this` reference does not escape during construction).
+2. All its fields are `final`
+3. It is properly constructed (`this` does not escape during construction)
 
-### Immutable Class Built Out of Mutable Underlying Objects.
+`final` fields alone are not enough, because they can reference mutable objects.
+
+### Immutable Class Built from Mutable Objects
 
 ```java
 @Immutable
 public final class ThreeStooges {
-    private final Set<String> stooges = new HashSet<String>();
+    private final Set<String> stooges = new HashSet<>();
 
     public ThreeStooges() {
         stooges.add("Moe");
         stooges.add("Larry");
         stooges.add("Curly");
     }
+
     public boolean isStooge(String name) {
         return stooges.contains(name);
     }
 }
 ```
 
-There is a difference between an object being immutable and the reference to it being
-immutable. Program state stored in immutable objects can still be updated by "replacing" immutable objects with a new
-instance holding new state.
+An immutable **object** differs from an immutable **reference**: you can still update state by replacing the object with a new instance.
 
 ### Final Fields
 
-The `final` keyword supports the construction of immutable
-objects. Final fields can't be modified (although the objects they refer to can be modified if they are mutable), but they
-also have special semantics under the Java Memory Model. It is the use of final fields that makes possible the guarantee
-of initialization safety that lets immutable objects be freely accessed and shared without
-synchronization.
+Final fields can't be reassigned (though referenced mutable objects can change). Under the Java Memory Model they also provide **initialization safety**, so immutable objects can be shared without synchronization.
 
-Whenever a group of related data items must be acted on atomically, consider creating an immutable holder class
-for them, such as `OneValueCache`.
+### Immutable Holder with `volatile`
+
+To act atomically on related data, consider an immutable holder class:
 
 ```java
 @Immutable
@@ -482,27 +397,18 @@ class OneValueCache {
     private final BigInteger lastNumber;
     private final BigInteger[] lastFactors;
 
-    public OneValueCache(BigInteger i,
-        BigInteger[] factors) {
+    public OneValueCache(BigInteger i, BigInteger[] factors) {
         lastNumber = i;
-        lastFactors = Arrays.copyOf(factors, factors.length);
+        lastFactors = factors == null ? null : Arrays.copyOf(factors, factors.length);
     }
+
     public BigInteger[] getFactors(BigInteger i) {
         if (lastNumber == null || !lastNumber.equals(i))
             return null;
-        else
-            return Arrays.copyOf(lastFactors, lastFactors.length);
+        return Arrays.copyOf(lastFactors, lastFactors.length);
     }
 }
-```
 
-When a thread sets the volatile cache field to reference a new `OneValueCache`, the new cached data becomes immediately
-visible to other threads. The cache‐related operations cannot interfere with each other because `One-ValueCache` is immutable and the cache
-field is accessed only once in each of the relevant code paths. This combination of an immutable holder object for
-multiple state variables related by an invariant, and a volatile reference used to ensure its timely visibility, allows
-`VolatileCachedFactorizer` to be thread‐safe even though it does no explicit locking.
-
-```java
 @ThreadSafe
 public class VolatileCachedFactorizer implements Servlet {
     private volatile OneValueCache cache = new OneValueCache(null, null);
@@ -519,39 +425,39 @@ public class VolatileCachedFactorizer implements Servlet {
 }
 ```
 
+It is thread-safe **without explicit locking**:
+
+- The holder is immutable, so cache operations can't interfere
+- The `volatile` reference makes a new cache immediately visible
+- Each code path accesses the `cache` field only once
+
 ## Composing Objects
 
-We don't want to have to analyze
-each memory access to ensure that our program is thread‐safe; we want to be able to take thread‐safe components and
-safely compose them into larger components or programs.
+We want to compose thread-safe components into larger programs without analyzing every memory access. **Encapsulation** lets you verify a class's thread safety without examining the whole program.
 
-Encapsulation makes it possible to determine that a class is thread‐safe without having to examine the entire program.
-The design process for a thread‐safe class should include these three basic elements:
+To design a thread-safe class:
 
-1. Identify the variables that form the object's state;
-2. Identify the invariants that constrain the state variables;
-3. Establish a policy for managing concurrent access to the object's state.
+1. Identify the variables that form the object's state
+2. Identify the invariants that constrain them
+3. Establish a policy for managing concurrent access to the state
 
 ## Task Execution
 
 ### Executing Tasks in Threads
 
-The first step in organizing a program around task execution is identifying sensible task boundaries.
-Ideally, tasks are independent activities: work that doesn't depend on the state, result, or side effects of
-other tasks. Independence facilitates concurrency, as independent tasks can be executed in parallel if there
-are adequate processing resources.
+Start by identifying **task boundaries**. Ideally, tasks are independent (no reliance on other tasks' state, results or side effects), so they can run in parallel given enough processors.
 
-Server applications should exhibit both good throughput and good responsiveness under normal load. Application
-providers want applications to support as many users as possible, so as to reduce provisioning costs per user;
-users want to get their response quickly. Further, applications should exhibit graceful degradation as they
-become overloaded, rather than simply falling over under heavy load. Choosing good task boundaries, coupled
-with a sensible task execution policy, can help achieve these goals.
+Server applications should offer:
 
-### Executing Tasks Sequentially
+- **Good throughput:** serve many users, lowering cost per user
+- **Good responsiveness:** users get answers quickly
+- **Graceful degradation:** slow down under overload rather than fall over
 
-There are a number of possible policies for scheduling tasks within an application, some of which exploit the
-potential for concurrency better than others. The simplest is to execute tasks sequentially in a single thread.
-`SingleThreadWebServer` processes its tasks ‐ HTTP requests arriving on port 80 ‐ sequentially.
+Sensible task boundaries plus a sensible execution policy help achieve these.
+
+### Sequential Execution
+
+The simplest policy runs tasks one at a time in a single thread. Here each task is an HTTP request on port 80.
 
 ```java
 class SingleThreadWebServer {
@@ -565,16 +471,11 @@ class SingleThreadWebServer {
 }
 ```
 
-`SingleThreadedWebServer` is simple and theoretically correct, but would perform poorly in production because
-it can handle only one request at a time. The main thread alternates between accepting connections and
-processing the associated request. While the server is handling a request, new connections must wait until it
-finishes the current request and calls `accept` again. This might work if request processing were so fast
-that `handleRequest` effectively returned immediately, but this doesn't describe any web server in the real
-world.
+It is simple and correct, but handles only one request at a time. New connections wait until the current request finishes and `accept` is called again. This works only if `handleRequest` returns almost immediately, which is not true of real web servers.
 
-### Explicitly Creating Threads for Tasks
+### Thread-per-Task
 
-A more responsive approach is to create a new thread for servicing each request, as shown in `ThreadPerTaskWebServer`.
+Create a new thread for each request:
 
 ```java
 class ThreadPerTaskWebServer {
@@ -588,49 +489,29 @@ class ThreadPerTaskWebServer {
 }
 ```
 
-`ThreadPerTaskWebServer` is similar in structure to the single‐threaded version ‐ the main thread still
-alternates between accepting an incoming connection and dispatching the request. The difference is that for
-each connection, the main loop creates a new thread to process the request instead of processing it within the
-main thread. This has three main consequences:
+Consequences:
 
-1. Task processing is offloaded from the main thread, enabling the main loop to resume waiting for the next
-   incoming connection more quickly. This enables new connections to be accepted before previous requests
-   complete, improving responsiveness.
-2. Tasks can be processed in parallel, enabling multiple requests to be serviced simultaneously. This may
-   improve throughput if there are multiple processors, or if tasks need to block for any reason such as I/O
-   completion, lock acquisition, or resource availability.
-3. Task‐handling code must be thread‐safe, because it may be invoked concurrently for multiple tasks.
+1. The main loop accepts new connections before earlier requests finish (better responsiveness).
+2. Requests can run in parallel, improving throughput with multiple processors or when tasks block (I/O, locks, resources).
+3. Task code **must be thread-safe**, since it runs concurrently.
 
-Under light to moderate load, the thread‐per‐task approach is an improvement over sequential execution.
-As long as the request arrival rate does not exceed the server's capacity to handle requests, this approach
-offers better responsiveness and throughput.
+This beats sequential execution under light to moderate load, as long as requests don't arrive faster than the server can handle them.
 
-### Disadvantages of Unbounded Thread Creation
+### Why Unbounded Thread Creation Fails
 
-Thread-per-task works in prototypes but fails in production for three reasons:
+It works in prototypes but fails in production:
 
-1. **Lifecycle overhead:** Creating and tearing down threads costs time and JVM/OS work. For frequent,
-   lightweight requests, that cost adds up.
-2. **Resource consumption:** Active threads use memory. More runnable threads than CPUs means idle threads,
-   GC pressure, and CPU contention. Past the point where the CPUs are busy, extra threads hurt performance.
-3. **Stability:** The number of threads is limited by the platform, JVM settings, and stack size. Hitting the
-   limit usually causes an `OutOfMemoryError`, which is risky to recover from.
+1. **Lifecycle overhead:** creating and destroying threads costs time and JVM/OS work, which adds up for frequent, lightweight requests.
+2. **Resource consumption:** threads use memory. Beyond what the CPUs can run, idle threads add GC pressure and CPU contention, hurting performance.
+3. **Stability:** the platform, JVM settings and stack size limit the thread count. Exceeding it usually throws `OutOfMemoryError`, which is risky to recover from.
 
-The core problem is that nothing bounds thread creation except incoming request rate. Heavy traffic, from a
-malicious user or just many ordinary ones, can crash the server. The fix is to cap the thread count (for
-example with a thread pool) and test that the cap holds under load.
+The core problem: only the request rate limits thread creation, so heavy traffic (malicious or ordinary) can crash the server. **Cap the thread count** (e.g. with a thread pool) and load-test that the cap holds.
 
 ## The Executor Framework
 
-Tasks are logical units of work, and threads are a mechanism by which tasks can run asynchronously. We've
-examined two policies for executing tasks using threads ‐ execute tasks sequentially in a single thread, and
-execute each task in its own thread. Both have serious limitations: the sequential approach suffers from poor
-responsiveness and throughput, and the thread‐per‐task approach suffers from poor resource management.
+Tasks are logical units of work; threads run them asynchronously. Sequential execution gives poor responsiveness and throughput, while thread-per-task gives poor resource management.
 
-We use bounded queues to prevent an overloaded application from running out of memory.
-Thread pools offer the same benefit for thread management, and `java.util.concurrent` provides a flexible
-thread pool implementation as part of the `Executor` framework. The primary abstraction for task execution in
-the Java class libraries is not Thread, but Executor.
+Just as bounded queues protect memory, thread pools bound threads. The primary abstraction for task execution in Java is not `Thread` but `Executor`:
 
 ```java
 public interface Executor {
@@ -638,64 +519,41 @@ public interface Executor {
 }
 ```
 
-`Executor` may be a simple interface, but it forms the basis for a flexible and powerful framework for
-asynchronous task execution that supports a wide variety of task execution policies. It provides a standard
-means of decoupling task submission from task execution, describing tasks with Runnable. The `Executor`
-implementations also provide lifecycle support and hooks for adding statistics gathering, application
-management, and monitoring. Executor is based on the producer‐consumer pattern, where activities that submit
-tasks are the producers (producing units of work to be done) and the threads that execute tasks are the
-consumers (consuming those units of work). Using an Executor is usually the easiest path to implementing a
-producer‐consumer design in your application.
+`Executor`:
 
-### Example: Web Server Using Executor
+- **Decouples task submission from execution**, with tasks described as `Runnable`
+- Supports many execution policies
+- Its implementations add lifecycle support and hooks for statistics, management and monitoring
+- Follows the **producer-consumer** pattern: submitters produce work, executing threads consume it
 
-Building a web server with an `Executor` is easy. `TaskExecutionWebServer` replaces the hard‐coded thread
-creation with an `Executor`. In this case, we use one of the standard `Executor` implementations, a fixed‐size
-thread pool with 100 threads.
-
-In `TaskExecutionWebServer`, submission of the request‐handling task is decoupled from its execution using an
-`Executor`, and its behavior can be changed merely by substituting a different `Executor` implementation. Changing
-`Executor` implementations or configuration is far less invasive than changing the way tasks are submitted; `Executor`
-configuration is generally a one‐time event and can easily be exposed for deployment‐time configuration, whereas task
-submission code tends to be strewn throughout the program and harder to expose.
+### Web Server Using Executor
 
 ```java
 public class TaskExecutionWebServer {
     private static final int NTHREADS = 100;
-    private final Executor executor = Executors.newFixedThreadPool(NTHREADS);
+    private static final Executor executor = Executors.newFixedThreadPool(NTHREADS);
 
     public static void main(String[] args) throws IOException {
         ServerSocket socket = new ServerSocket(80);
         while (true) {
-            final Socket connection = socket.accept();
-            Runnable task = new Runnable() {
-                public void run() {
-                    processRequest(connection);
-                }
-            };
-            executor.execute(task);
+            Socket connection = socket.accept();
+            executor.execute(() -> handleRequest(connection));
         }
     }
 }
 ```
 
-We can easily modify `TaskExecutionWebServer` to behave like `ThreadPer-TaskWebServer` by substituting an
-`Executor` that creates a new thread for each request. Writing such an `Executor` is trivial, as shown in
-`ThreadPerTaskExecutor`.
+Behavior changes by swapping the `Executor`, without touching submission code. Executor setup happens once and is easy to expose as deployment configuration; submission code tends to be scattered across the program.
 
 ```java
+// Behaves like ThreadPerTaskWebServer
 public class ThreadPerTaskExecutor implements Executor {
     public void execute(Runnable r) {
         new Thread(r).start();
     }
 }
-```
 
-Similarly, it is also easy to write an `Executor` that would make `TaskExecutionWebServer` behave like the
-single threaded version, executing each task synchronously before returning from execute, as shown in
-`WithinThreadExecutor`.
-
-```java
+// Behaves like SingleThreadWebServer: runs synchronously in the caller
 public class WithinThreadExecutor implements Executor {
     public void execute(Runnable r) {
         r.run();
@@ -705,76 +563,53 @@ public class WithinThreadExecutor implements Executor {
 
 ### Execution Policies
 
-The value of decoupling submission from execution is that it lets you easily specify, and subsequently change
-without great difficulty, the execution policy for a given class of tasks. An execution policy specifies the
-"what, where, when, and how" of task execution, including:
+An execution policy defines the "what, where, when and how" of execution:
 
-1. In what thread will tasks be executed?
-2. In what order should tasks be executed (FIFO, LIFO, priority order)?
-3. How many tasks may execute concurrently?
-4. How many tasks may be queued pending execution?
-5. If a task has to be rejected because the system is overloaded, which task should be selected as the victim, and
-   how should the application be notified?
-6. What actions should be taken before or after executing a task?
+1. Which thread runs a task?
+2. In what order (FIFO, LIFO, priority)?
+3. How many tasks run concurrently?
+4. How many may be queued?
+5. Under overload, which task is rejected, and how is the application notified?
+6. What happens before and after each task?
 
-Execution policies are a resource management tool, and the optimal policy depends on the available computing
-resources and your quality‐of‐service requirements. By limiting the number of concurrent tasks, you can ensure that the
-application does not fail due to resource exhaustion or suffer performance problems due to contention for scarce
-resources. Separating the specification of execution policy from task submission makes it practical to select an
-execution policy at deployment time that is matched to the available hardware.
+Policies are a **resource management tool**: the best one depends on hardware and quality-of-service needs. Limiting concurrency prevents resource exhaustion and contention, and separating policy from submission lets you match it to the hardware at deployment.
 
-Whenever you see code of the form: `new Thread(runnable).start()` and you think you might at some point want a more
-flexible execution policy, seriously consider replacing it with the use of an `Executor`.
+> If you write `new Thread(runnable).start()` and may later want a different policy, use an `Executor` instead.
 
 ### Thread Pools
 
-A **thread pool** is a set of reusable worker threads bound to a work queue. Each worker takes a task, runs it, and waits for the next one.
+A thread pool is a set of reusable worker threads bound to a work queue. Each worker takes a task, runs it and waits for the next.
 
-**Why use a pool instead of one thread per task?**
+**Benefits over thread-per-task:**
 
-- **Lower overhead:** threads are reused, so creation and teardown costs are spread across tasks
-- **Faster response:** a thread is often already waiting when a request arrives
+- **Lower overhead:** thread creation cost is spread across tasks
+- **Faster response:** a worker is often already waiting
 - **Resource control:** a tuned size keeps CPUs busy without exhausting memory
-- **Stability:** performance degrades more gracefully under heavy load
-- **Manageability:** `Executor` makes tuning, monitoring, logging and error reporting easier
+- **Stability:** more graceful degradation under load
+- **Manageability:** easier tuning, monitoring, logging and error reporting
 
-**Factory methods in `Executors`**
+| `Executors` factory       | Behavior                                                       |
+| ------------------------- | -------------------------------------------------------------- |
+| `newFixedThreadPool`      | Grows to a fixed size and holds it; replaces dead threads      |
+| `newCachedThreadPool`     | Grows and shrinks with demand; no upper limit                  |
+| `newSingleThreadExecutor` | One worker (replaced if it dies); runs tasks in FIFO order     |
+| `newScheduledThreadPool`  | Fixed core size; supports delayed and periodic tasks           |
 
-| Method                    | Behavior                                                                  |
-| ------------------------- | ------------------------------------------------------------------------- |
-| `newFixedThreadPool`      | Grows to a fixed size, then holds it; replaces threads that die           |
-| `newCachedThreadPool`     | Adds and removes threads with demand; no upper limit                      |
-| `newSingleThreadExecutor` | One worker; runs tasks sequentially in queue order (FIFO, LIFO, priority) |
-| `newScheduledThreadPool`  | Fixed size; supports delayed and periodic tasks                           |
+The fixed and cached factories are backed by `ThreadPoolExecutor`, which you can also configure directly.
 
-`newFixedThreadPool` and `newCachedThreadPool` return a `ThreadPoolExecutor`, which you can also configure directly.
-
-**Example**
-
-```java
-ExecutorService exec = Executors.newFixedThreadPool(100);
-exec.execute(() -> handleRequest(connection)); // queued, then run by a worker
-```
-
-**Caveat**
-
-A bounded pool does not mean a bounded queue. `newFixedThreadPool` uses an unbounded queue, so sustained overload can still exhaust memory. In production, consider `ThreadPoolExecutor` with a bounded queue and a rejection policy:
+**Caveat: a bounded pool is not a bounded queue.** `newFixedThreadPool` uses an unbounded queue, so sustained overload can still exhaust memory. In production, consider a bounded queue with a rejection policy:
 
 ```java
 ExecutorService exec = new ThreadPoolExecutor(
         100, 100,
         0L, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(1000),
-        new ThreadPoolExecutor.CallerRunsPolicy());
+        new ThreadPoolExecutor.CallerRunsPolicy()); // submitter runs the task when full
 ```
 
 ### Executor Lifecycle
 
-**Executor Shutdown**
-
-The JVM can't exit while non-daemon threads are running, so an unused `Executor` should be shut down. `ExecutorService` extends `Executor` to manage this.
-
-**Lifecycle**
+The JVM can't exit while non-daemon threads are running, so shut down an `Executor` when done. `ExecutorService` manages this.
 
 **Running → Shutting down → Terminated**
 
@@ -786,37 +621,31 @@ public interface ExecutorService extends Executor {
     boolean isTerminated();
     boolean awaitTermination(long timeout, TimeUnit unit)
         throws InterruptedException;
-    // ... additional convenience methods for task submission
+    // ... plus task submission methods
 }
 ```
 
-| Method               | Behavior                                                                    |
-| -------------------- | --------------------------------------------------------------------------- |
-| `shutdown()`         | Graceful: rejects new tasks, finishes running and queued ones               |
-| `shutdownNow()`      | Abrupt: tries to cancel running tasks and returns the queued ones unstarted |
-| `isShutdown()`       | `true` once shutdown has begun                                              |
-| `isTerminated()`     | `true` once all tasks have finished after shutdown                          |
-| `awaitTermination()` | Blocks until termination, timeout or interrupt                              |
+| Method               | Behavior                                                        |
+| -------------------- | --------------------------------------------------------------- |
+| `shutdown()`         | Graceful: rejects new tasks, finishes running and queued ones   |
+| `shutdownNow()`      | Abrupt: tries to cancel running tasks; returns unstarted ones   |
+| `isShutdown()`       | `true` once shutdown has begun                                  |
+| `isTerminated()`     | `true` once all tasks have finished after shutdown              |
+| `awaitTermination()` | Blocks until termination, timeout or interrupt                  |
 
-Tasks submitted after shutdown go to the rejection handler, which by default throws `RejectedExecutionException`.
-
-**Common pattern**
-
-**Web server example**
+Tasks submitted after shutdown go to the rejection handler, which by default throws `RejectedExecutionException`. (`CallerRunsPolicy` silently discards them.)
 
 ```java
 class LifecycleWebServer {
     private final ExecutorService exec = ...;
+
     public void start() throws IOException {
         ServerSocket socket = new ServerSocket(80);
         while (!exec.isShutdown()) {
             try {
-                final Socket conn = socket.accept();
-                exec.execute(new Runnable() {
-                    public void run() { handleRequest(conn); }
-                });
-            }
-            catch (RejectedExecutionException e) {
+                Socket conn = socket.accept();
+                exec.execute(() -> handleRequest(conn));
+            } catch (RejectedExecutionException e) {
                 if (!exec.isShutdown())
                     log("task submission rejected", e);
             }
@@ -835,67 +664,52 @@ class LifecycleWebServer {
 }
 ```
 
-**Caveats**
+**Caveats:**
 
-- `stop()` doesn't unblock `socket.accept()`, so the loop only exits after another connection arrives. Closing the server socket in `stop()` fixes this (then handle the resulting `SocketException`).
-- `shutdownNow()` can't force a thread to stop. Tasks must respond to interruption.
-- Since Java 19, `ExecutorService` is `AutoCloseable`, so try-with-resources can shut it down and wait.
+- `stop()` doesn't unblock `socket.accept()`, so the loop exits only after another connection arrives. Fix: close the server socket in `stop()` and handle the `SocketException`.
+- `shutdownNow()` can't force threads to stop; tasks must respond to interruption.
+- Since Java 19, `ExecutorService` is `AutoCloseable`, so try-with-resources shuts it down and waits.
 
-### Resultbearing Tasks: `Callable` and `Future`
+### Result-Bearing Tasks: `Callable` and `Future`
 
-The `Executor` framework uses `Runnable` as its basic task representation. `Runnable` is a fairly limiting abstraction; `run`
-cannot return a value or throw checked exceptions, although it can have side effects such as writing to a log file or
-placing a result in a shared data structure.
-
-Many tasks are effectively deferred computations ‐ executing a database query, fetching a resource over the network,
-or computing a complicated function. For these types of tasks, `Callable` is a better abstraction: it expects that the main
-entry point, call, will return a value and anticipates that it might throw an exception. `Executors` includes several
-utility methods for wrapping other types of tasks, including `Runnable` and `java.security.PrivilegedAction`, with a
-Callable.
-
-`Runnable` and `Callable` describe abstract computational tasks. Tasks are usually finite: they have a clear starting point
-and they eventually terminate. The lifecycle of a task executed by an Executor has four phases: created, submitted,
-started, and completed. Since tasks can take a long time to run, we also want to be able to cancel a task. In the
-Executor framework, tasks that have been submitted but not yet started can always be cancelled, and tasks that have
-started can sometimes be cancelled if they are responsive to interruption. Cancelling a task that has already completed
-has no effect. (Cancellation is covered in greater detail in Chapter 7.)
-
-`Future` represents the lifecycle of a task and provides methods to test whether the task has completed or been
-cancelled, retrieve its result, and cancel the task. `Callable` and `Future` are shown in Listing 6.11. Implicit in the
-specification of `Future` is that task lifecycle can only move forwards, not backwards ‐ just like the `ExecutorService`
-lifecycle. Once a task is completed, it stays in that state forever.
-
-The behavior of `get` varies depending on the task state (not yet started, running, completed). It returns immediately or
-throws an `Exception` if the task has already completed, but if not it blocks until the task completes. If the task
-completes by throwing an exception, `get` rethrows it wrapped in an ExecutionException; if it was cancelled, `get`
-throws CancellationException. If `get` throws ExecutionException, the underlying exception can be retrieved with
-getCause.
+`Runnable.run` can't return a value or throw checked exceptions; it can only use side effects (logs, shared data). For deferred computations (database queries, network fetches, heavy calculations), use `Callable`, whose `call` returns a value and may throw. `Executors` can wrap `Runnable`, `PrivilegedAction` and others as a `Callable`.
 
 ```java
 public interface Callable<V> {
-   V call() throws Exception;
+    V call() throws Exception;
 }
+
 public interface Future<V> {
-   boolean cancel(boolean mayInterruptIfRunning);
-   boolean isCancelled();
-   boolean isDone();
-   V get() throws InterruptedException, ExecutionException,
-       CancellationException;
-   V get(long timeout, TimeUnit unit)
-       throws InterruptedException, ExecutionException,
-              CancellationException, TimeoutException;
+    boolean cancel(boolean mayInterruptIfRunning);
+    boolean isCancelled();
+    boolean isDone();
+    V get() throws InterruptedException, ExecutionException,
+        CancellationException;
+    V get(long timeout, TimeUnit unit)
+        throws InterruptedException, ExecutionException,
+               CancellationException, TimeoutException;
 }
 ```
 
-There are several ways to create a `Future` to describe a task. The `submit` methods in `ExecutorService` all return a
-Future, so that you can submit a `Runnable` or a `Callable` to an executor and get back a `Future` that can be used to
-retrieve the result or cancel the task. You can also explicitly instantiate a `FutureTask` for a given `Runnable` or Callable.
-(Because `FutureTask` implements Runnable, it can be submitted to an `Executor` for execution or executed directly by
-calling its `run` method.)
+**Task lifecycle:** created → submitted → started → completed. It only moves forward, and a completed task stays completed.
 
-As of Java 6, `ExecutorService` implementations can override `newTaskFor` in AbstractExecutorService to control
-instantiation of the `Future` corresponding to a submitted `Callable` or `Runnable`. The default implementation just
-creates a new `FutureTask`.
+**Cancellation:**
+
+- Submitted but not started: can always be cancelled
+- Started: can be cancelled only if it responds to interruption
+- Completed: no effect
+
+**`Future.get`** blocks until the task completes, or returns/throws immediately if it already has:
+
+- Success: returns the result
+- Task threw an exception: throws `ExecutionException` (use `getCause()` for the original)
+- Task cancelled: throws `CancellationException`
+
+**Creating a `Future`:**
+
+- Use any `ExecutorService.submit` method with a `Runnable` or `Callable`
+- Instantiate a `FutureTask` yourself; it is a `Runnable`, so submit it to an `Executor` or call `run()` directly
+- Since Java 6, subclasses of `AbstractExecutorService` can override `newTaskFor` to control which `Future` is created:
 
 ```java
 protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) {
@@ -903,59 +717,207 @@ protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) {
 }
 ```
 
-Submitting a `Runnable` or `Callable` to an Executor constitutes a safe publication (see Section 3.5) of the `Runnable` or
-`Callable` from the submitting thread to the thread that will eventually execute the task. Similarly, setting the result
-value for a `Future` constitutes a safe publication of the result from the thread in which it was computed to any thread
-that retrieves it via get.
+**Safe publication** (Section 3.5): submitting a task safely publishes it to the executing thread, and setting a `Future`'s result safely publishes it to any thread that calls `get`.
 
-## Code
+## Finding Exploitable Parallelism
 
-```{code-cell} ipython3
-import numpy as np
+### Page Renderer with `Future`
 
-x = np.linspace(0, 2 * np.pi, 5)
-np.sin(x).round(3)
+A first step toward a concurrent page renderer is to split it into two tasks: **render text** (CPU-bound) and **download all images** (I/O-bound). Because the two differ this way, it may help even on a single CPU.
+
+The image download is submitted as a `Callable`. The main thread renders text, then calls `Future.get` for the images. They may already be ready; if not, the download at least got a head start.
+
+```java
+public class FutureRenderer {
+    private final ExecutorService executor = ...;
+
+    void renderPage(CharSequence source) {
+        final List<ImageInfo> imageInfos = scanForImageInfo(source);
+        Callable<List<ImageData>> task = () -> {
+            List<ImageData> result = new ArrayList<>();
+            for (ImageInfo imageInfo : imageInfos)
+                result.add(imageInfo.downloadImage());
+            return result;
+        };
+
+        Future<List<ImageData>> future = executor.submit(task);
+        renderText(source);
+
+        try {
+            List<ImageData> imageData = future.get();
+            for (ImageData data : imageData)
+                renderImage(data);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); // restore interrupted status
+            future.cancel(true);                // result no longer needed
+        } catch (ExecutionException e) {
+            throw launderThrowable(e.getCause());
+        }
+    }
+}
 ```
 
-## A plot
+- `get` handles the task's state, so the caller doesn't need to track it
+- Task submission and result retrieval safely publish data, making this thread-safe
+- Exceptions cover two cases: the task failed, or the waiting thread was interrupted (see Sections 5.4 and 5.5.2)
 
-```{code-cell} ipython3
-import matplotlib.pyplot as plt
+Users see text sooner, but still wait for **all** images. Showing each image as it arrives would be better.
 
-t = np.linspace(0, 2 * np.pi, 200)
-plt.plot(t, np.sin(t))
-plt.xlabel("t")
-plt.ylabel("sin(t)")
-plt.show()
+### Limits of Parallelizing Heterogeneous Tasks
+
+Splitting *different* kinds of work across threads often yields little:
+
+- **Poor scaling:** one person washing dishes and one drying works well, but extra helpers have no obvious role
+- **Unequal task sizes:** if task A takes 10× as long as B, running them in parallel cuts total time by only about 9%
+- **Coordination overhead:** the parallel gain must outweigh it
+
+In `FutureRenderer`, if text renders much faster than images download, performance is close to sequential but the code is far more complex. Two threads can at best double the speed (see also Sections 11.4.2 and 11.4.3).
+
+> **The real payoff comes from many independent, homogeneous tasks processed concurrently.**
+
+### `CompletionService`: Executor Meets `BlockingQueue`
+
+To get results from a batch as they finish, you could keep every `Future` and poll with a zero timeout, but that is tedious. A `CompletionService` does it for you:
+
+- Submit `Callable` tasks to it
+- Use `take` (blocks) or `poll` (doesn't block) to get completed `Future`s
+
+`ExecutorCompletionService` implements it, delegating execution to an `Executor`. Each task is wrapped in a `QueueingFuture`, whose `done` method (called on completion) puts the result on a `BlockingQueue`:
+
+```java
+private class QueueingFuture<V> extends FutureTask<V> {
+    QueueingFuture(Callable<V> c) { super(c); }
+    QueueingFuture(Runnable t, V r) { super(t, r); }
+
+    protected void done() {
+        completionQueue.add(this);
+    }
+}
 ```
 
-## Tabs for variants
+### Page Renderer with `CompletionService`
 
-Use tabs when the same idea has several implementations (for example,
-different frameworks):
+Give each image its own task. This improves:
 
-::::{tab-set}
-:::{tab-item} NumPy
+- **Total runtime:** images download in parallel
+- **Responsiveness:** each image renders as soon as it arrives
 
-```python
-np.mean([1, 2, 3])
+```java
+public class Renderer {
+    private final ExecutorService executor;
+
+    Renderer(ExecutorService executor) { this.executor = executor; }
+
+    void renderPage(CharSequence source) {
+        final List<ImageInfo> info = scanForImageInfo(source);
+        CompletionService<ImageData> completionService =
+                new ExecutorCompletionService<>(executor);
+        for (final ImageInfo imageInfo : info)
+            completionService.submit(() -> imageInfo.downloadImage());
+
+        renderText(source);
+
+        try {
+            for (int t = 0, n = info.size(); t < n; t++) {
+                Future<ImageData> f = completionService.take();
+                renderImage(f.get());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            throw launderThrowable(e.getCause());
+        }
+    }
+}
 ```
 
-:::
-:::{tab-item} Pure Python
+Several `ExecutorCompletionService`s can share one `Executor`. Each acts as a **handle for a batch**, as a `Future` does for one task. Count the submissions and retrieve that many results to know the batch is done.
 
-```python
-sum([1, 2, 3]) / 3
+### Time Limits on Tasks
+
+Some results are useless if late. For example, show a default ad if the ad server doesn't respond within two seconds, or render a portal page without slow data sources.
+
+Two concerns:
+
+1. **Don't wait past the budget:** timed `Future.get` returns when the result is ready, or throws `TimeoutException`
+2. **Stop wasted work:** the task can enforce its own budget, or you can cancel it on timeout (it must be cancellable; see Chapter 7)
+
+```java
+Page renderPageWithAd() throws InterruptedException {
+    long endNanos = System.nanoTime() + TIME_BUDGET;
+    Future<Ad> f = exec.submit(new FetchAdTask());
+
+    // Render the page while waiting for the ad
+    Page page = renderPageBody();
+    Ad ad;
+    try {
+        // Wait only for the remaining budget
+        long timeLeft = endNanos - System.nanoTime();
+        ad = f.get(timeLeft, TimeUnit.NANOSECONDS);
+    } catch (ExecutionException e) {
+        ad = DEFAULT_AD;
+    } catch (TimeoutException e) {
+        ad = DEFAULT_AD;
+        f.cancel(true); // true = interrupt the thread if running
+    }
+    page.setAd(ad);
+    return page;
+}
 ```
 
-:::
-::::
+A negative `timeLeft` is treated as zero, so it needs no special handling.
+
+### Travel Reservation Portal: `invokeAll`
+
+A portal fetches bids from many airlines, hotels and car rental companies (via web service, database, EDI, etc.). Rather than wait for the slowest, show what arrives within the budget and omit the rest or show a placeholder.
+
+Each bid is independent, so it makes a natural task. You could submit them one by one and call timed `get` on each, but `invokeAll` is easier:
+
+- Takes a collection of tasks and returns `Future`s **in the same order** (by the task collection's iterator)
+- The timed version returns when all tasks complete, the timeout expires, or the caller is interrupted
+- Unfinished tasks are cancelled on timeout
+- On return, each task has completed (normally or with an exception) or been cancelled
+
+```java
+private class QuoteTask implements Callable<TravelQuote> {
+    private final TravelCompany company;
+    private final TravelInfo travelInfo;
+    ...
+
+    public TravelQuote call() throws Exception {
+        return company.solicitQuote(travelInfo);
+    }
+}
+
+public List<TravelQuote> getRankedTravelQuotes(
+        TravelInfo travelInfo, Set<TravelCompany> companies,
+        Comparator<TravelQuote> ranking, long time, TimeUnit unit)
+        throws InterruptedException {
+    List<QuoteTask> tasks = new ArrayList<>();
+    for (TravelCompany company : companies)
+        tasks.add(new QuoteTask(company, travelInfo));
+
+    List<Future<TravelQuote>> futures = exec.invokeAll(tasks, time, unit);
+
+    List<TravelQuote> quotes = new ArrayList<>(tasks.size());
+    Iterator<QuoteTask> taskIter = tasks.iterator();
+    for (Future<TravelQuote> f : futures) {
+        QuoteTask task = taskIter.next();
+        try {
+            quotes.add(f.get());
+        } catch (ExecutionException e) {
+            quotes.add(task.getFailureQuote(e.getCause()));
+        } catch (CancellationException e) {
+            quotes.add(task.getTimeoutQuote(e));
+        }
+    }
+    Collections.sort(quotes, ranking);
+    return quotes;
+}
+```
 
 ## Summary
 
-- One Markdown file per section.
-- Code cells are executed during the build.
-
-## Exercises
-
-1. Change the plot above to show $\cos(t)$.
+- Structuring applications around tasks simplifies development and enables concurrency
+- `Executor` decouples submission from execution policy; prefer it to creating threads yourself
+- Sensible **task boundaries** are key: sometimes obvious, sometimes analysis is needed to find finer-grained parallelism
