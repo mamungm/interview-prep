@@ -841,6 +841,73 @@ class LifecycleWebServer {
 - `shutdownNow()` can't force a thread to stop. Tasks must respond to interruption.
 - Since Java 19, `ExecutorService` is `AutoCloseable`, so try-with-resources can shut it down and wait.
 
+### Resultbearing Tasks: `Callable` and `Future`
+
+The `Executor` framework uses `Runnable` as its basic task representation. `Runnable` is a fairly limiting abstraction; `run`
+cannot return a value or throw checked exceptions, although it can have side effects such as writing to a log file or
+placing a result in a shared data structure.
+
+Many tasks are effectively deferred computations ‐ executing a database query, fetching a resource over the network,
+or computing a complicated function. For these types of tasks, `Callable` is a better abstraction: it expects that the main
+entry point, call, will return a value and anticipates that it might throw an exception. `Executors` includes several
+utility methods for wrapping other types of tasks, including `Runnable` and `java.security.PrivilegedAction`, with a
+Callable.
+
+`Runnable` and `Callable` describe abstract computational tasks. Tasks are usually finite: they have a clear starting point
+and they eventually terminate. The lifecycle of a task executed by an Executor has four phases: created, submitted,
+started, and completed. Since tasks can take a long time to run, we also want to be able to cancel a task. In the
+Executor framework, tasks that have been submitted but not yet started can always be cancelled, and tasks that have
+started can sometimes be cancelled if they are responsive to interruption. Cancelling a task that has already completed
+has no effect. (Cancellation is covered in greater detail in Chapter 7.)
+
+`Future` represents the lifecycle of a task and provides methods to test whether the task has completed or been
+cancelled, retrieve its result, and cancel the task. `Callable` and `Future` are shown in Listing 6.11. Implicit in the
+specification of `Future` is that task lifecycle can only move forwards, not backwards ‐ just like the `ExecutorService`
+lifecycle. Once a task is completed, it stays in that state forever.
+
+The behavior of `get` varies depending on the task state (not yet started, running, completed). It returns immediately or
+throws an `Exception` if the task has already completed, but if not it blocks until the task completes. If the task
+completes by throwing an exception, `get` rethrows it wrapped in an ExecutionException; if it was cancelled, `get`
+throws CancellationException. If `get` throws ExecutionException, the underlying exception can be retrieved with
+getCause.
+
+```java
+public interface Callable<V> {
+   V call() throws Exception;
+}
+public interface Future<V> {
+   boolean cancel(boolean mayInterruptIfRunning);
+   boolean isCancelled();
+   boolean isDone();
+   V get() throws InterruptedException, ExecutionException,
+       CancellationException;
+   V get(long timeout, TimeUnit unit)
+       throws InterruptedException, ExecutionException,
+              CancellationException, TimeoutException;
+}
+```
+
+There are several ways to create a `Future` to describe a task. The `submit` methods in `ExecutorService` all return a
+Future, so that you can submit a `Runnable` or a `Callable` to an executor and get back a `Future` that can be used to
+retrieve the result or cancel the task. You can also explicitly instantiate a `FutureTask` for a given `Runnable` or Callable.
+(Because `FutureTask` implements Runnable, it can be submitted to an `Executor` for execution or executed directly by
+calling its `run` method.)
+
+As of Java 6, `ExecutorService` implementations can override `newTaskFor` in AbstractExecutorService to control
+instantiation of the `Future` corresponding to a submitted `Callable` or `Runnable`. The default implementation just
+creates a new `FutureTask`.
+
+```java
+protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) {
+    return new FutureTask<T>(task);
+}
+```
+
+Submitting a `Runnable` or `Callable` to an Executor constitutes a safe publication (see Section 3.5) of the `Runnable` or
+`Callable` from the submitting thread to the thread that will eventually execute the task. Similarly, setting the result
+value for a `Future` constitutes a safe publication of the result from the thread in which it was computed to any thread
+that retrieves it via get.
+
 ## Code
 
 ```{code-cell} ipython3
