@@ -66,16 +66,16 @@ Stateless objects are always thread-safe. They do not have any mutable state tha
 
 ### Atomicity
 
-Atomicity means an operation  either completes entirely or doesn't happen at all, and no other thread or process can see it half-done.
+Atomicity means an operation either completes entirely or doesn't happen at all, and no other thread or process can see it half-done.
 
 ```java
 public class UnsafeCountingFactorizer implements Servlet {
     private long count = 0;
-    
+
     public long getCount() {
         return count;
     }
-    
+
     public void service(ServletRequest req, Servletresponse resp) {
         BigInteger i = extractFromRequest(req);
         BigInteger[] factors = factor(i);
@@ -107,6 +107,7 @@ public class LazyInit {
     }
 }
 ```
+
 <details>
 <summary>Details</summary>
 LazyInit has race conditions that can undermine its correctness. Say that threads A and B execute getInstance at the same time. A sees that instance is null, and instantiates a new ExpensiveObject. B also checks if instance is null. Whether instance is null at this point depends unpredictably on timing, including the vagaries of scheduling and how long A takes to instantiate the ExpensiveObject and set the instance field. If instance is null when B examines it, the two callers to getInstance may receive two different results, even though getInstance is always supposed to return the same instance.
@@ -137,8 +138,10 @@ public class SafeCountingFactorizer implements Servlet {
 ```
 
 ### Intrinsic lock
+
 Java provides a built‐in locking mechanism for enforcing atomicity: the <code>synchronized</code> block.
-A <code>synchronized</code> block has two parts: 
+A <code>synchronized</code> block has two parts:
+
 1. A **reference to an object** that will serve as the lock
 2. A **block of code** to be guarded by that lock.
 
@@ -176,9 +179,9 @@ No thread executing a <code>synchronized</code> block can observe another thread
 public class SynchronizedFactorizer implements Servlet {
     private BigInteger lastNumber;
     private BigInteger[] lastFactors;
-    
+
     public synchronized void service(ServletRequest req,
-        ServletResponse resp) 
+        ServletResponse resp)
     {
         BigInteger i = extractFromRequest(req);
         if (i.equals(lastNumber))
@@ -259,9 +262,9 @@ public class CachedFactorizer implements Servlet {
     @GuardedBy("this") private BigInteger[] lastFactors;
     @GuardedBy("this") private long hits;
     @GuardedBy("this") private long cacheHits;
-    
+
     public synchronized long getHits() { return hits; }
-    
+
     public synchronized double getCacheHitRatio() {
         return (double) cacheHits / (double) hits;
     }
@@ -287,6 +290,7 @@ public class CachedFactorizer implements Servlet {
     }
 }
 ```
+
 <code>CachedFactorizer</code> restructures the servlet to use two separate synchronized blocks, each limited to a
 short section of code. One guards the check‐then‐act sequence that tests whether we can just return the cached result,
 and the other guards updating both the cached number and the cached factors.
@@ -317,7 +321,7 @@ of ready and number written by the main thread will be visible to the reader thr
 public class NoVisibility {
     private static boolean ready;
     private static int number;
-    
+
     private static class ReaderThread extends Thread {
         public void run() {
             while (!ready)
@@ -349,6 +353,7 @@ every time a variable is accessed, it is possible to see a stale value for that 
 a thread can see an up‐to‐date value of one variable but a stale value of another variable that was written first.
 
 #### Non-thread-safe Mutable Integer Holder
+
 ```java
 @NotThreadSafe
 public class MutableInteger {
@@ -359,6 +364,7 @@ public class MutableInteger {
 ```
 
 #### Thread-safe Mutable Integer Holder
+
 ```java
 @ThreadSafe
 public class SynchronizedInteger {
@@ -377,7 +383,7 @@ Thus, even if you don't care about stale values, it is not safe to use shared mu
 
 ### Locking and Visibility
 
-Intrinsic locking can be used to guarantee that one thread sees the effects of another in a predictable manner. 
+Intrinsic locking can be used to guarantee that one thread sees the effects of another in a predictable manner.
 When thread A executes a `synchronized` block, and subsequently thread B enters a
 `synchronized` block guarded by the same lock, the values of variables that were visible to A prior to releasing the lock
 are guaranteed to be visible to B upon acquiring the lock. In other words, everything A did in or prior to a synchronized
@@ -388,9 +394,9 @@ no such guarantee.
 
 ### Volatile Variables
 
-The `volatile` keyword in Java is used to indicate that a variable's value will be modified by different 
-threads. When a variable is declared as `volatile`, it ensures that all threads see the most up-to-date 
-value of the variable. This is particularly important for variables that are accessed by multiple threads, 
+The `volatile` keyword in Java is used to indicate that a variable's value will be modified by different
+threads. When a variable is declared as `volatile`, it ensures that all threads see the most up-to-date
+value of the variable. This is particularly important for variables that are accessed by multiple threads,
 as it prevents the issues of stale data and non-atomic operations.
 
 Volatile variables are not cached in registers or in caches where they are hidden from other
@@ -411,36 +417,39 @@ public class VolatileExample {
     public boolean getFlag() {
         return flag;
     }
-} 
+}
 ```
 
-The semantics of `volatile` are not strong enough to make the increment operation (count++) atomic. 
+The semantics of `volatile` are not strong enough to make the increment operation (count++) atomic.
 Locking can guarantee both visibility and atomicity; volatile variables can only guarantee visibility.
 
 You can use volatile variables only when all the following criteria are met:
+
 1. Writes to the variable do not depend on its current value, or you can ensure that only a single thread ever
-updates the value;
+   updates the value;
 2. The variable does not participate in invariants with other state variables; and
 3. Locking is not required for any other reason while the variable is being accessed.
 
 ## Immutability
 
-An immutable object is an object whose state cannot be modified after it is created. 
+An immutable object is an object whose state cannot be modified after it is created.
 Immutable objects are always thread‐safe, their invariants are established by the constructor.
-Immutability is not equivalent to simply declaring all fields of an object `final`. 
-An object whose fields are all `final` may still be mutable, since final fields can hold references 
+Immutability is not equivalent to simply declaring all fields of an object `final`.
+An object whose fields are all `final` may still be mutable, since final fields can hold references
 to mutable objects.
 An object is immutable if:
+
 1. Its state cannot be modified after construction
 2. All its fields are `final` and
 3. It is properly constructed (the `this` reference does not escape during construction).
 
 ### Immutable Class Built Out of Mutable Underlying Objects.
+
 ```java
 @Immutable
 public final class ThreeStooges {
     private final Set<String> stooges = new HashSet<String>();
-    
+
     public ThreeStooges() {
         stooges.add("Moe");
         stooges.add("Larry");
@@ -458,13 +467,13 @@ instance holding new state.
 
 ### Final Fields
 
-The `final` keyword  supports the construction of immutable
+The `final` keyword supports the construction of immutable
 objects. Final fields can't be modified (although the objects they refer to can be modified if they are mutable), but they
 also have special semantics under the Java Memory Model. It is the use of final fields that makes possible the guarantee
 of initialization safety that lets immutable objects be freely accessed and shared without
 synchronization.
 
-Whenever a group of related data items must be acted on atomically, consider creating an immutable holder class 
+Whenever a group of related data items must be acted on atomically, consider creating an immutable holder class
 for them, such as `OneValueCache`.
 
 ```java
@@ -472,7 +481,7 @@ for them, such as `OneValueCache`.
 class OneValueCache {
     private final BigInteger lastNumber;
     private final BigInteger[] lastFactors;
-    
+
     public OneValueCache(BigInteger i,
         BigInteger[] factors) {
         lastNumber = i;
@@ -497,7 +506,7 @@ multiple state variables related by an invariant, and a volatile reference used 
 @ThreadSafe
 public class VolatileCachedFactorizer implements Servlet {
     private volatile OneValueCache cache = new OneValueCache(null, null);
-    
+
     public void service(ServletRequest req, ServletResponse resp) {
         BigInteger i = extractFromRequest(req);
         BigInteger[] factors = cache.getFactors(i);
@@ -518,6 +527,7 @@ safely compose them into larger components or programs.
 
 Encapsulation makes it possible to determine that a class is thread‐safe without having to examine the entire program.
 The design process for a thread‐safe class should include these three basic elements:
+
 1. Identify the variables that form the object's state;
 2. Identify the invariants that constrain the state variables;
 3. Establish a policy for managing concurrent access to the object's state.
@@ -526,21 +536,21 @@ The design process for a thread‐safe class should include these three basic el
 
 ### Executing Tasks in Threads
 
-The first step in organizing a program around task execution is identifying sensible task boundaries. 
-Ideally, tasks are independent activities: work that doesn't depend on the state, result, or side effects of 
-other tasks. Independence facilitates concurrency, as independent tasks can be executed in parallel if there 
+The first step in organizing a program around task execution is identifying sensible task boundaries.
+Ideally, tasks are independent activities: work that doesn't depend on the state, result, or side effects of
+other tasks. Independence facilitates concurrency, as independent tasks can be executed in parallel if there
 are adequate processing resources.
 
 Server applications should exhibit both good throughput and good responsiveness under normal load. Application
-providers want applications to support as many users as possible, so as to reduce provisioning costs per user; 
-users want to get their response quickly. Further, applications should exhibit graceful degradation as they 
-become overloaded, rather than simply falling over under heavy load. Choosing good task boundaries, coupled 
+providers want applications to support as many users as possible, so as to reduce provisioning costs per user;
+users want to get their response quickly. Further, applications should exhibit graceful degradation as they
+become overloaded, rather than simply falling over under heavy load. Choosing good task boundaries, coupled
 with a sensible task execution policy, can help achieve these goals.
 
 ### Executing Tasks Sequentially
 
-There are a number of possible policies for scheduling tasks within an application, some of which exploit the 
-potential for concurrency better than others. The simplest is to execute tasks sequentially in a single thread. 
+There are a number of possible policies for scheduling tasks within an application, some of which exploit the
+potential for concurrency better than others. The simplest is to execute tasks sequentially in a single thread.
 `SingleThreadWebServer` processes its tasks ‐ HTTP requests arriving on port 80 ‐ sequentially.
 
 ```java
@@ -555,11 +565,11 @@ class SingleThreadWebServer {
 }
 ```
 
-`SingleThreadedWebServer` is simple and theoretically correct, but would perform poorly in production because 
-it can handle only one request at a time. The main thread alternates between accepting connections and 
-processing the associated request. While the server is handling a request, new connections must wait until it 
-finishes the current request and calls `accept` again. This might work if request processing were so fast 
-that `handleRequest` effectively returned immediately, but this doesn't describe any web server in the real 
+`SingleThreadedWebServer` is simple and theoretically correct, but would perform poorly in production because
+it can handle only one request at a time. The main thread alternates between accepting connections and
+processing the associated request. While the server is handling a request, new connections must wait until it
+finishes the current request and calls `accept` again. This might work if request processing were so fast
+that `handleRequest` effectively returned immediately, but this doesn't describe any web server in the real
 world.
 
 ### Explicitly Creating Threads for Tasks
@@ -578,47 +588,48 @@ class ThreadPerTaskWebServer {
 }
 ```
 
-`ThreadPerTaskWebServer` is similar in structure to the single‐threaded version ‐ the main thread still 
-alternates between accepting an incoming connection and dispatching the request. The difference is that for 
-each connection, the main loop creates a new thread to process the request instead of processing it within the 
+`ThreadPerTaskWebServer` is similar in structure to the single‐threaded version ‐ the main thread still
+alternates between accepting an incoming connection and dispatching the request. The difference is that for
+each connection, the main loop creates a new thread to process the request instead of processing it within the
 main thread. This has three main consequences:
+
 1. Task processing is offloaded from the main thread, enabling the main loop to resume waiting for the next
-incoming connection more quickly. This enables new connections to be accepted before previous requests
-complete, improving responsiveness.
-2. Tasks can be processed in parallel, enabling multiple requests to be serviced simultaneously. This may 
-improve throughput if there are multiple processors, or if tasks need to block for any reason such as I/O 
-completion, lock acquisition, or resource availability.
+   incoming connection more quickly. This enables new connections to be accepted before previous requests
+   complete, improving responsiveness.
+2. Tasks can be processed in parallel, enabling multiple requests to be serviced simultaneously. This may
+   improve throughput if there are multiple processors, or if tasks need to block for any reason such as I/O
+   completion, lock acquisition, or resource availability.
 3. Task‐handling code must be thread‐safe, because it may be invoked concurrently for multiple tasks.
 
-Under light to moderate load, the thread‐per‐task approach is an improvement over sequential execution. 
-As long as the request arrival rate does not exceed the server's capacity to handle requests, this approach 
+Under light to moderate load, the thread‐per‐task approach is an improvement over sequential execution.
+As long as the request arrival rate does not exceed the server's capacity to handle requests, this approach
 offers better responsiveness and throughput.
 
 ### Disadvantages of Unbounded Thread Creation
 
 Thread-per-task works in prototypes but fails in production for three reasons:
 
-1. **Lifecycle overhead:** Creating and tearing down threads costs time and JVM/OS work. For frequent, 
-lightweight requests, that cost adds up.
-2. **Resource consumption:** Active threads use memory. More runnable threads than CPUs means idle threads, 
-GC pressure, and CPU contention. Past the point where the CPUs are busy, extra threads hurt performance.
-3. **Stability:** The number of threads is limited by the platform, JVM settings, and stack size. Hitting the 
-limit usually causes an `OutOfMemoryError`, which is risky to recover from.
+1. **Lifecycle overhead:** Creating and tearing down threads costs time and JVM/OS work. For frequent,
+   lightweight requests, that cost adds up.
+2. **Resource consumption:** Active threads use memory. More runnable threads than CPUs means idle threads,
+   GC pressure, and CPU contention. Past the point where the CPUs are busy, extra threads hurt performance.
+3. **Stability:** The number of threads is limited by the platform, JVM settings, and stack size. Hitting the
+   limit usually causes an `OutOfMemoryError`, which is risky to recover from.
 
-The core problem is that nothing bounds thread creation except incoming request rate. Heavy traffic, from a 
-malicious user or just many ordinary ones, can crash the server. The fix is to cap the thread count (for 
+The core problem is that nothing bounds thread creation except incoming request rate. Heavy traffic, from a
+malicious user or just many ordinary ones, can crash the server. The fix is to cap the thread count (for
 example with a thread pool) and test that the cap holds under load.
 
 ## The Executor Framework
 
-Tasks are logical units of work, and threads are a mechanism by which tasks can run asynchronously. We've 
-examined two policies for executing tasks using threads ‐ execute tasks sequentially in a single thread, and 
-execute each task in its own thread. Both have serious limitations: the sequential approach suffers from poor 
+Tasks are logical units of work, and threads are a mechanism by which tasks can run asynchronously. We've
+examined two policies for executing tasks using threads ‐ execute tasks sequentially in a single thread, and
+execute each task in its own thread. Both have serious limitations: the sequential approach suffers from poor
 responsiveness and throughput, and the thread‐per‐task approach suffers from poor resource management.
 
 We use bounded queues to prevent an overloaded application from running out of memory.
-Thread pools offer the same benefit for thread management, and `java.util.concurrent` provides a flexible 
-thread pool implementation as part of the `Executor` framework. The primary abstraction for task execution in 
+Thread pools offer the same benefit for thread management, and `java.util.concurrent` provides a flexible
+thread pool implementation as part of the `Executor` framework. The primary abstraction for task execution in
 the Java class libraries is not Thread, but Executor.
 
 ```java
@@ -627,19 +638,19 @@ public interface Executor {
 }
 ```
 
-`Executor` may be a simple interface, but it forms the basis for a flexible and powerful framework for 
-asynchronous task execution that supports a wide variety of task execution policies. It provides a standard 
-means of decoupling task submission from task execution, describing tasks with Runnable. The `Executor` 
-implementations also provide lifecycle support and hooks for adding statistics gathering, application 
-management, and monitoring. Executor is based on the producer‐consumer pattern, where activities that submit 
-tasks are the producers (producing units of work to be done) and the threads that execute tasks are the 
-consumers (consuming those units of work). Using an Executor is usually the easiest path to implementing a 
+`Executor` may be a simple interface, but it forms the basis for a flexible and powerful framework for
+asynchronous task execution that supports a wide variety of task execution policies. It provides a standard
+means of decoupling task submission from task execution, describing tasks with Runnable. The `Executor`
+implementations also provide lifecycle support and hooks for adding statistics gathering, application
+management, and monitoring. Executor is based on the producer‐consumer pattern, where activities that submit
+tasks are the producers (producing units of work to be done) and the threads that execute tasks are the
+consumers (consuming those units of work). Using an Executor is usually the easiest path to implementing a
 producer‐consumer design in your application.
 
 ### Example: Web Server Using Executor
 
 Building a web server with an `Executor` is easy. `TaskExecutionWebServer` replaces the hard‐coded thread
-creation with an `Executor`. In this case, we use one of the standard `Executor` implementations, a fixed‐size 
+creation with an `Executor`. In this case, we use one of the standard `Executor` implementations, a fixed‐size
 thread pool with 100 threads.
 
 In `TaskExecutionWebServer`, submission of the request‐handling task is decoupled from its execution using an
@@ -652,7 +663,7 @@ submission code tends to be strewn throughout the program and harder to expose.
 public class TaskExecutionWebServer {
     private static final int NTHREADS = 100;
     private final Executor executor = Executors.newFixedThreadPool(NTHREADS);
-    
+
     public static void main(String[] args) throws IOException {
         ServerSocket socket = new ServerSocket(80);
         while (true) {
@@ -668,8 +679,8 @@ public class TaskExecutionWebServer {
 }
 ```
 
-We can easily modify `TaskExecutionWebServer` to behave like `ThreadPer-TaskWebServer` by substituting an 
-`Executor` that creates a new thread for each request. Writing such an `Executor` is trivial, as shown in 
+We can easily modify `TaskExecutionWebServer` to behave like `ThreadPer-TaskWebServer` by substituting an
+`Executor` that creates a new thread for each request. Writing such an `Executor` is trivial, as shown in
 `ThreadPerTaskExecutor`.
 
 ```java
@@ -680,7 +691,7 @@ public class ThreadPerTaskExecutor implements Executor {
 }
 ```
 
-Similarly, it is also easy to write an `Executor` that would make `TaskExecutionWebServer` behave like the 
+Similarly, it is also easy to write an `Executor` that would make `TaskExecutionWebServer` behave like the
 single threaded version, executing each task synchronously before returning from execute, as shown in
 `WithinThreadExecutor`.
 
@@ -694,15 +705,16 @@ public class WithinThreadExecutor implements Executor {
 
 ### Execution Policies
 
-The value of decoupling submission from execution is that it lets you easily specify, and subsequently change 
-without great difficulty, the execution policy for a given class of tasks. An execution policy specifies the 
+The value of decoupling submission from execution is that it lets you easily specify, and subsequently change
+without great difficulty, the execution policy for a given class of tasks. An execution policy specifies the
 "what, where, when, and how" of task execution, including:
+
 1. In what thread will tasks be executed?
 2. In what order should tasks be executed (FIFO, LIFO, priority order)?
 3. How many tasks may execute concurrently?
 4. How many tasks may be queued pending execution?
 5. If a task has to be rejected because the system is overloaded, which task should be selected as the victim, and
-how should the application be notified?
+   how should the application be notified?
 6. What actions should be taken before or after executing a task?
 
 Execution policies are a resource management tool, and the optimal policy depends on the available computing
@@ -711,8 +723,123 @@ application does not fail due to resource exhaustion or suffer performance probl
 resources. Separating the specification of execution policy from task submission makes it practical to select an
 execution policy at deployment time that is matched to the available hardware.
 
-Whenever you see code of the form: `new Thread(runnable).start()` and you think you might at some point want a more 
+Whenever you see code of the form: `new Thread(runnable).start()` and you think you might at some point want a more
 flexible execution policy, seriously consider replacing it with the use of an `Executor`.
+
+### Thread Pools
+
+A **thread pool** is a set of reusable worker threads bound to a work queue. Each worker takes a task, runs it, and waits for the next one.
+
+**Why use a pool instead of one thread per task?**
+
+- **Lower overhead:** threads are reused, so creation and teardown costs are spread across tasks
+- **Faster response:** a thread is often already waiting when a request arrives
+- **Resource control:** a tuned size keeps CPUs busy without exhausting memory
+- **Stability:** performance degrades more gracefully under heavy load
+- **Manageability:** `Executor` makes tuning, monitoring, logging and error reporting easier
+
+**Factory methods in `Executors`**
+
+| Method                    | Behavior                                                                  |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `newFixedThreadPool`      | Grows to a fixed size, then holds it; replaces threads that die           |
+| `newCachedThreadPool`     | Adds and removes threads with demand; no upper limit                      |
+| `newSingleThreadExecutor` | One worker; runs tasks sequentially in queue order (FIFO, LIFO, priority) |
+| `newScheduledThreadPool`  | Fixed size; supports delayed and periodic tasks                           |
+
+`newFixedThreadPool` and `newCachedThreadPool` return a `ThreadPoolExecutor`, which you can also configure directly.
+
+**Example**
+
+```java
+ExecutorService exec = Executors.newFixedThreadPool(100);
+exec.execute(() -> handleRequest(connection)); // queued, then run by a worker
+```
+
+**Caveat**
+
+A bounded pool does not mean a bounded queue. `newFixedThreadPool` uses an unbounded queue, so sustained overload can still exhaust memory. In production, consider `ThreadPoolExecutor` with a bounded queue and a rejection policy:
+
+```java
+ExecutorService exec = new ThreadPoolExecutor(
+        100, 100,
+        0L, TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<>(1000),
+        new ThreadPoolExecutor.CallerRunsPolicy());
+```
+
+### Executor Lifecycle
+
+**Executor Shutdown**
+
+The JVM can't exit while non-daemon threads are running, so an unused `Executor` should be shut down. `ExecutorService` extends `Executor` to manage this.
+
+**Lifecycle**
+
+**Running → Shutting down → Terminated**
+
+```java
+public interface ExecutorService extends Executor {
+    void shutdown();
+    List<Runnable> shutdownNow();
+    boolean isShutdown();
+    boolean isTerminated();
+    boolean awaitTermination(long timeout, TimeUnit unit)
+        throws InterruptedException;
+    // ... additional convenience methods for task submission
+}
+```
+
+| Method               | Behavior                                                                    |
+| -------------------- | --------------------------------------------------------------------------- |
+| `shutdown()`         | Graceful: rejects new tasks, finishes running and queued ones               |
+| `shutdownNow()`      | Abrupt: tries to cancel running tasks and returns the queued ones unstarted |
+| `isShutdown()`       | `true` once shutdown has begun                                              |
+| `isTerminated()`     | `true` once all tasks have finished after shutdown                          |
+| `awaitTermination()` | Blocks until termination, timeout or interrupt                              |
+
+Tasks submitted after shutdown go to the rejection handler, which by default throws `RejectedExecutionException`.
+
+**Common pattern**
+
+**Web server example**
+
+```java
+class LifecycleWebServer {
+    private final ExecutorService exec = ...;
+    public void start() throws IOException {
+        ServerSocket socket = new ServerSocket(80);
+        while (!exec.isShutdown()) {
+            try {
+                final Socket conn = socket.accept();
+                exec.execute(new Runnable() {
+                    public void run() { handleRequest(conn); }
+                });
+            }
+            catch (RejectedExecutionException e) {
+                if (!exec.isShutdown())
+                    log("task submission rejected", e);
+            }
+        }
+    }
+
+    public void stop() { exec.shutdown(); }
+
+    void handleRequest(Socket connection) {
+        Request req = readRequest(connection);
+        if (isShutdownRequest(req))
+            stop();
+        else
+            dispatchRequest(req);
+    }
+}
+```
+
+**Caveats**
+
+- `stop()` doesn't unblock `socket.accept()`, so the loop only exits after another connection arrives. Closing the server socket in `stop()` fixes this (then handle the resulting `SocketException`).
+- `shutdownNow()` can't force a thread to stop. Tasks must respond to interruption.
+- Since Java 19, `ExecutorService` is `AutoCloseable`, so try-with-resources can shut it down and wait.
 
 ## Code
 
@@ -742,14 +869,18 @@ different frameworks):
 
 ::::{tab-set}
 :::{tab-item} NumPy
+
 ```python
 np.mean([1, 2, 3])
 ```
+
 :::
 :::{tab-item} Pure Python
+
 ```python
 sum([1, 2, 3]) / 3
 ```
+
 :::
 ::::
 
