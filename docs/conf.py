@@ -12,8 +12,10 @@ extensions = [
     "myst_nb",            # Markdown + executable notebooks
     "sphinx_copybutton",  # copy button on code blocks
     "sphinx_design",      # tabs, cards, grids
-    "sphinxcontrib.mermaid",  # ```{mermaid} diagrams
+    "sphinxcontrib.mermaid",
 ]
+
+myst_fence_as_directive = ["mermaid"]
 
 exclude_patterns = ["_build", "**.ipynb_checkpoints", "Thumbs.db", ".DS_Store"]
 

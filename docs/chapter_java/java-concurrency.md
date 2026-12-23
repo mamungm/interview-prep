@@ -13,7 +13,103 @@ kernelspec:
 
 ## Concurrency Basics
 
-### Thread Safety
+**Big idea:** threads are powerful and hard to avoid in Java, but they make correct programs harder to write.
+
+### How we got here
+
+| Stage | What runs | Limitation or gain |
+|---|---|---|
+| No operating system | One program with the whole machine | Wastes expensive hardware |
+| Processes | Many isolated programs | Communication between them is coarse and costly |
+| Threads | Many flows of control inside one process | Easy data sharing, but also easy data corruption |
+
+Processes and threads exist for the same three reasons:
+
+- **Resource use:** do other work while something waits for I/O.
+- **Fairness:** share the machine among users and programs.
+- **Convenience:** several focused tasks are simpler than one program doing everything.
+
+Threads **share** memory (the heap) and file handles. Each thread has its **own** program counter, stack and local variables.
+
+### Benefits of threads
+
+- **Use multiple processors.** A single-threaded program runs on only one CPU at a time. Threads also help on one CPU, because one can work while another waits for I/O.
+- **Simpler design.** Give each task its own thread and write it as straight-line code. Servlets and RMI work this way.
+- **Easier asynchronous handling.** With one thread per client, a blocking read stalls only that client.
+- **Responsive UIs.** Run long work outside the event thread so the screen doesn't freeze.
+
+### Risks of threads
+
+| Risk | Meaning | Examples |
+|---|---|---|
+| **Safety** | Something bad happens | Race condition, wrong results |
+| **Liveness** | Something good never happens | Deadlock, starvation, livelock |
+| **Performance** | Good things happen too slowly | Context switching, synchronization cost |
+
+### Race condition example
+
+```java
+class Counter {
+    private int count = 0;
+
+    int next() {
+        return count++;   // NOT atomic: read, add 1, write
+    }
+}
+```
+
+Two threads can interleave like this:
+
+```
+count = 5
+Thread A: reads 5
+Thread B: reads 5
+Thread A: writes 6, returns 5
+Thread B: writes 6, returns 5   <-- duplicate value, one update lost
+```
+
+**Fix:** allow only one thread in the method at a time.
+
+```java
+synchronized int next() {
+    return count++;
+}
+```
+
+Without synchronization there is a second problem, **visibility**: one thread's change may not be seen by other threads, because the compiler and CPU may cache or reorder operations.
+
+### Threads are everywhere
+
+You may be writing multithreaded code without ever creating a thread.
+
+| Source | What to watch |
+|---|---|
+| JVM | Runs its own housekeeping threads, such as garbage collection, plus `main` |
+| `Timer` | Runs tasks on its own thread |
+| Servlets and JSPs | One servlet can handle many requests at once, so it must be thread-safe |
+| RMI | A remote object can be called by several threads at once |
+| Swing and AWT | Components are not thread-safe, so touch them only on the event thread |
+
+**Thread safety is contagious:** if a framework thread reaches your data, every other code path that uses that data must be thread-safe too.
+
+### Remember
+
+1. Shared, changeable data is the source of the trouble.
+2. `x++` looks like one step but is three.
+3. Think about safety, liveness and performance.
+4. Frameworks create threads for you.
+
+### Check yourself
+
+1. Why can two calls to `Counter.next()` return the same number?
+2. What is the difference between a safety failure and a liveness failure?
+3. Why must a servlet be thread-safe if you never start a thread?
+
+---
+
+*Note added beyond the book (published 2006): Java 21 introduced virtual threads, which make the one-thread-per-request style far cheaper. The safety rules above still apply to them.*
+
+## Thread Safety
 
 Code is **thread-safe** if it behaves correctly when multiple threads run it, however their execution interleaves: no corrupted data, lost updates or unpredictable results.
 

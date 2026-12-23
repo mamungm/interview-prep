@@ -9,5 +9,6 @@ java-streams
 java-generics
 java-exceptions
 java-collections
+java-memory-model
 java-concurrency
 ```
