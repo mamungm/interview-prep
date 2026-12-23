@@ -11,6 +11,8 @@ kernelspec:
 
 # Java Memory Model
 
+## Different Parts of the Java Memory
+
 ### Why it matters
 
 Poor memory use slows applications down or crashes them. You control it in two ways: writing memory-aware code, and configuring the JVM.
