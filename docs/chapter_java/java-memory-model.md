@@ -126,7 +126,6 @@ flowchart LR
 - **Specification vs. implementation:** the JVM specification defines the method area, and HotSpot implements it as Metaspace.
 - **History:** Metaspace replaced PermGen in Java 8.
 - **Memory:** Metaspace uses native memory and can grow as needed, up to any limit you set with -XX:MaxMetaspaceSize.
-- **Static variables:** the passage lists them here, but in HotSpot since Java 8 their values are stored on the heap.
 
 ```mermaid
 flowchart LR
@@ -271,20 +270,55 @@ flowchart LR
 - **Wrapper classes:** `Integer`, `Boolean` and others are objects, unlike `int` and `boolean`.
 - **After the method ends:** its frame and local values are removed.
 
-### Common errors
+## Primitives and Wrapper Classes
 
-| Error | Cause |
+- **Primitives:** start with a lowercase letter and hold the value itself.
+- **Wrappers:** are classes that start with a capital letter, so their instances are objects on the heap.
+- **Names:** most differ only in the first letter, but `int` and `char` become `Integer` and `Character`.
+
+| Primitive | Wrapper |
 |---|---|
-| `StackOverflowError` | A thread's stack is full, often from endless recursion |
-| `OutOfMemoryError` | No room on the heap, or no room to create a stack for a new thread |
+| `byte` | `Byte` |
+| `short` | `Short` |
+| `int` | `Integer` |
+| `long` | `Long` |
+| `float` | `Float` |
+| `double` | `Double` |
+| `char` | `Character` |
+| `boolean` | `Boolean` |
 
-### Quick recap
+## Creating Objects in Java
 
-- **Stack:** method calls and local variables, private to each thread.
-- **Heap:** objects, shared by all threads.
-- **Metaspace:** class information, shared by all threads.
+- **Object:** a bundle of values, created from a class.
+- **`new` keyword:** creates the object on the heap.
 
-### Interview traps
+~~~java
+Person p = new Person();
+~~~
 
-- Java passes **everything by value**. For objects, the value passed is a copy of the reference.
-- The book lists static variables under the method area. In HotSpot (Java 8 and later), their values are actually stored on the **heap**.
+Here, `p` is a reference to the new `Person` object. As a local variable, `p` is on the stack.
+
+## Storing Objects on the Heap
+
+- **Holds:** all objects in the application.
+- **Access:** only through a reference, which has a type.
+- **Sharing:** any code or thread that has the reference can access the object.
+- **Object contents:** primitive fields are stored directly, while object fields hold references.
+- **Error:** `OutOfMemoryError` is thrown when the heap has no room for a new object.
+
+## Exploring the Metaspace
+
+- **Holds:** the class metadata needed at runtime.
+- **Specification:** it is HotSpot's implementation of the method area.
+- **History:** replaced PermGen in Java 8.
+- **Metadata includes:** the internal class structure (`Klass`), method bytecode, the constant pool and annotations.
+
+## Chapter Summary
+
+- **Computer memory:** programs run in main memory (mainly RAM), not in storage.
+- **JVM components:** class loader, runtime data areas and execution engine.
+- **Runtime data areas:** heap, stack, method area, PC register and native method stack.
+- **Stack:** method frames, private to each thread.
+- **Heap:** objects, shared across the application.
+- **Metaspace:** class metadata.
+
