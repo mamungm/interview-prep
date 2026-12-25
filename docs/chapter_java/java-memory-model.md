@@ -852,10 +852,10 @@ Common GC roots:
 - static variables
 - JNI references held for native code
 
-```mermaid
-flowchart LR
-    R["GC root<br/>(local variable)"] --> A["Object A<br/>live"] --> B["Object B<br/>live"]
-    C["Object C<br/>garbage"] --> D["Object D<br/>garbage"]
+```{figure} image/java-memory-model/gc-roots-live-objects.svg
+:alt: GC roots and live objects
+:width: 800px
+:align: center
 ```
 
 C refers to D, but no root reaches C, so **both** are garbage.
