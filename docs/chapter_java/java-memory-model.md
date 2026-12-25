@@ -270,7 +270,7 @@ flowchart LR
 - **Wrapper classes:** `Integer`, `Boolean` and others are objects, unlike `int` and `boolean`.
 - **After the method ends:** its frame and local values are removed.
 
-## Primitives and Wrapper Classes
+#### Primitives and Wrapper Classes
 
 - **Primitives:** start with a lowercase letter and hold the value itself.
 - **Wrappers:** are classes that start with a capital letter, so their instances are objects on the heap.
@@ -287,7 +287,7 @@ flowchart LR
 | `char` | `Character` |
 | `boolean` | `Boolean` |
 
-## Creating Objects in Java
+#### Creating Objects in Java
 
 - **Object:** a bundle of values, created from a class.
 - **`new` keyword:** creates the object on the heap.
@@ -298,7 +298,7 @@ Person p = new Person();
 
 Here, `p` is a reference to the new `Person` object. As a local variable, `p` is on the stack.
 
-## Storing Objects on the Heap
+#### Storing Objects on the Heap
 
 - **Holds:** all objects in the application.
 - **Access:** only through a reference, which has a type.
@@ -331,14 +331,14 @@ flowchart LR
 
 *Figure : Connection between the stack and the heap*
 
-## Exploring the Metaspace
+#### Exploring the Metaspace
 
 - **Holds:** the class metadata needed at runtime.
 - **Specification:** it is HotSpot's implementation of the method area.
 - **History:** replaced PermGen in Java 8.
 - **Metadata includes:** the internal class structure (`Klass`), method bytecode, the constant pool and annotations.
 
-## Chapter Summary
+#### Chapter Summary
 
 - **Computer memory:** programs run in main memory (mainly RAM), not in storage.
 - **JVM components:** class loader, runtime data areas and execution engine.
@@ -347,3 +347,301 @@ flowchart LR
 - **Heap:** objects, shared across the application.
 - **Metaspace:** class metadata.
 
+## Primitives and Objects in Java Memory
+
+- **Primitives:** local variables and parameters are on the stack; instance fields are on the heap, inside their object.
+- **Objects:** live on the heap.
+- **References:** on the stack if local, inside the object if they are fields.
+
+#### Object instantiation errors
+
+```java
+interface Walkable {}
+abstract class Human {}
+class Person extends Human implements Walkable {}
+
+Human h = new Human();       // compile error
+Walkable w = new Walkable(); // compile error
+```
+
+Abstract classes and interfaces can be reference types, but you cannot create objects from them.
+
+#### The errors fixed
+
+```java
+Human h = new Person();
+System.out.println(h.toString());
+
+Walkable w = new Person();
+System.out.println(w.toString());
+```
+
+`new` needs a concrete class. It creates the object on the heap and returns a reference to it.
+
+#### Stack and heap code
+
+```java
+class Person extends Human implements Walkable {
+    private String name;
+    private int age;
+
+    Person(String aName, int aAge) {
+        name = aName;
+        age = aAge;
+    }
+
+    @Override
+    public String toString() {
+        String decoratedName = "My name is " + name +
+                " and I am " + age + " years old.";
+        return decoratedName;
+    }
+}
+
+public class StackAndHeap {
+    public static void main(String[] args) {
+        int x = 0;
+        Person joeBloggs = new Person("Joe Bloggs", 23);
+        System.out.println(x);
+        System.out.println(joeBloggs.toString());
+    }
+}
+```
+
+`x` is a local primitive, `joeBloggs` is a local reference, and `name` and `age` are fields.
+
+#### Stack and heap
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        T["toString() frame (top)<br/>decoratedName"]
+        P["println() frame"]
+        M["main() frame (bottom)<br/>args, x = 0, joeBloggs"]
+    end
+    subgraph H["Heap"]
+        O["Person object<br/>name, age = 23"]
+        A["String[] object<br/>length 0"]
+        R["My name is Joe Bloggs and<br/>I am 23 years old."]
+        subgraph SP["String Pool"]
+            J["Joe Bloggs"]
+            L1["My name is"]
+            L2["and I am"]
+            L3["years old."]
+        end
+    end
+    M -->|joeBloggs| O
+    M -.->|args| A
+    O -->|name| J
+    T -->|decoratedName| R
+```
+
+Frames stack up as `main()` calls `println()`, with `toString()` on top. String literals are in the String Pool.
+
+**Correction:** the book draws the joined result inside the String Pool. A string built at runtime is an ordinary heap object, so it is shown outside the pool here.
+
+#### Call-by-value code
+
+```java
+// Person has name, age, getters and setters
+public static void main(String[] args) {
+    int age = 20;
+    Person john = new Person("John", age);
+    change(john, age);
+    System.out.println(john.getName() + " " + age); // Michael 20
+}
+
+public static void change(Person adult, int age) {
+    age = 90;
+    adult.setName("Michael");
+}
+```
+
+Java always passes a **copy**: a copy of the value for a primitive, and a copy of the reference for an object.
+
+#### Initial state
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        M["main() frame<br/>age = 20, john"]
+    end
+    subgraph H["Heap"]
+        O["Person object<br/>name, age = 20"]
+        subgraph SP["String Pool"]
+            J["John"]
+        end
+    end
+    M -->|john| O
+    O -->|name| J
+```
+
+Before `change()` is called, `main()` holds `age` and a reference to the `Person`.
+
+#### Entering change()
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        C["change() frame<br/>age = 20, adult"]
+        M["main() frame<br/>age = 20, john"]
+    end
+    subgraph H["Heap"]
+        O["Person object<br/>name, age = 20"]
+        subgraph SP["String Pool"]
+            J["John"]
+        end
+    end
+    M -->|john| O
+    C -.->|adult| O
+    O -->|name| J
+```
+
+The new frame gets copies. `john` and `adult` refer to the **same object**.
+
+#### Exiting change()
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        C["change() frame<br/>age = 90, adult"]
+        M["main() frame<br/>age = 20, john"]
+    end
+    subgraph H["Heap"]
+        O["Person object<br/>name, age = 20"]
+        subgraph SP["String Pool"]
+            J["John"]
+            K["Michael"]
+        end
+    end
+    M -->|john| O
+    C -.->|adult| O
+    O -->|name| K
+```
+
+Only the copy of `age` changes to 90. The shared object's `name` now refers to `Michael`.
+
+#### After change() returns
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        M["main() frame<br/>age = 20, john"]
+    end
+    subgraph H["Heap"]
+        O["Person object<br/>name, age = 20"]
+        subgraph SP["String Pool"]
+            J["John"]
+            K["Michael"]
+        end
+    end
+    M -->|john| O
+    O -->|name| K
+```
+
+The `change()` frame is gone. `age` is still 20, but the name change remains.
+
+**Correction:** the book says `"John"` can now be garbage collected. As a literal, it normally stays in the pool while its class remains loaded.
+
+#### Code with escaping references
+
+```java
+class Person {
+    private StringBuilder name;
+    Person(StringBuilder name) { this.name = name; }
+    public StringBuilder getName() { return name; }
+}
+
+StringBuilder sb = new StringBuilder("Dan");
+Person p = new Person(sb);
+sb.append("Dan");
+System.out.println(p.getName()); // DanDan
+
+StringBuilder sb2 = p.getName();
+sb2.append("Dan");
+System.out.println(p.getName()); // DanDanDan
+```
+
+The field is private, yet outside code can change it, because `StringBuilder` is mutable and its reference is shared.
+
+#### Escaping reference on the way in
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        M["main() frame<br/>p, sb"]
+    end
+    subgraph H["Heap"]
+        O["Person object<br/>name"]
+        B["StringBuilder<br/>Dan"]
+    end
+    M -->|p| O
+    M -->|sb| B
+    O -->|name| B
+```
+
+The constructor stores the caller's reference, so `sb` and `name` point to one object.
+
+#### Escaping reference on the way out
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        M["main() frame<br/>p, sb, sb2"]
+    end
+    subgraph H["Heap"]
+        O["Person object<br/>name"]
+        B["StringBuilder<br/>DanDan"]
+    end
+    M -->|p| O
+    M -->|sb| B
+    M -->|sb2| B
+    O -->|name| B
+```
+
+`getName()` hands out the same reference, so `sb2` can change the field too.
+
+#### Fixed with defensive copying
+
+```java
+Person(StringBuilder name) {
+    this.name = new StringBuilder(name.toString()); // copy in
+}
+
+public StringBuilder getName() {
+    return new StringBuilder(name.toString());      // copy out
+}
+```
+
+With the same `main()` code, both lines now print `Dan`.
+
+#### Stack and heap after the fix
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        M["main() frame<br/>p, sb, sb2"]
+    end
+    subgraph H["Heap"]
+        O["Person object<br/>name"]
+        B1["1: DanDan"]
+        B2["2: Dan"]
+        B3["3: Dan (temporary)"]
+        B4["4: DanDan"]
+        B5["5: Dan (temporary)"]
+    end
+    M -->|p| O
+    M -->|sb| B1
+    O -->|name| B2
+    M -->|sb2| B4
+```
+
+Each copy is a separate object. The one held by `name` (2) stays `Dan`; 3 and 5 are temporary copies made for printing.
+
+#### Summary
+
+- Objects are created only from concrete classes.
+- Java is always call-by-value, including for references.
+- Protect mutable fields by copying them on the way in and on the way out.
+
+## 
