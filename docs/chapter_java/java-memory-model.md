@@ -11,13 +11,15 @@ kernelspec:
 
 # Java Memory Model
 
-## Different Parts of the Java Memory
+## The Different Parts of Java Memory
 
 ### Why it matters
 
-Poor memory use slows applications down or crashes them. You control it in two ways: writing memory-aware code, and configuring the JVM.
+Every program needs memory for its data. Use it badly and the application slows down or crashes. You influence this in two ways: by writing memory-aware code and by configuring the JVM.
 
 ### Computer memory vs. storage
+
+Think of **storage** as a bookshelf and **main memory** as your desk. Programs are kept on the shelf, but must be on the desk to run.
 
 | | Main memory | Storage (HDD/SSD) |
 |---|---|---|
@@ -34,9 +36,12 @@ flowchart LR
     C --> D["Windows / macOS / Linux"]
 ```
 
-The JVM runs **bytecode**, not Java source. That is why the same program runs on any platform with a JVM, and why Kotlin and Scala can use it too.
+1. `javac` compiles your source code into **bytecode**.
+2. The **JVM** built for your operating system runs that bytecode.
 
-In C and C++ you free memory yourself (`malloc` / `free`), which risks dangling pointers and memory leaks. In Java, the **garbage collector** frees unused objects for you.
+So one `.class` file works on any platform with a suitable JVM. Kotlin and Scala can also compile to bytecode.
+
+In C and C++ you free memory yourself (`malloc` and `free`), which risks dangling pointers and leaks. Java's **garbage collector** frees objects that are no longer reachable. Leaks are still possible if you keep references you no longer need.
 
 ### Inside the JVM
 
@@ -59,73 +64,37 @@ flowchart TB
     EE <--> JNI["JNI and native libraries"]
 ```
 
-| Area | What it holds |
+| Part | Job |
 |---|---|
-| **Stack** | Method frames: local primitives and references |
-| **Heap** | All objects |
-| **Metaspace** | Class information: bytecode, constant pool, annotations |
-| **Runtime constant pool** | A class's constants and symbolic names (part of the method area) |
-| **PC register** | Address of the instruction the thread is running |
-| **Native method stack** | Frames for non-Java code, such as C |
+| **Class loader** | Finds, verifies and initializes classes |
+| **Runtime data areas** | The memory the JVM uses while running |
+| **Execution engine** | Interprets bytecode, compiles hot code (JIT) and runs garbage collection |
+| **JNI** | Connects Java with native code |
 
-> **Metaspace** replaced **PermGen** in Java 8.
+| Area | Holds | Shared? |
+|---|---|---|
+| **Heap** | Objects | All threads |
+| **Method area (Metaspace)** | Class information | All threads |
+| **JVM stack** | Method frames | One per thread |
+| **PC register** | Current instruction address | One per thread |
+| **Native method stack** | Data for native code | One per thread |
 
-#### Stack
+### The stack
 
-Each method call **pushes** a frame. When the method ends, the frame is **popped**. Only the top (current) frame is active.
+The stack works like a pile of plates: you add and remove only at the top. This is **LIFO** (last in, first out).
+
+- Calling a method **pushes** a new frame.
+- Returning **pops** that frame, and its local variables disappear.
+- The top frame is the **current frame**, for the **current method**.
 
 ```mermaid
 flowchart TB
     C["calculate() : current frame (top)"] --> B["process()"] --> A["main() (bottom)"]
 ```
 
-A frame has three parts:
+Here `main()` called `process()`, which called `calculate()`.
 
-```mermaid
-flowchart LR
-    F["Stack frame"] --> L["Local variable array<br/>this, parameters, locals"]
-    F --> O["Operand stack<br/>workspace for calculations"]
-    F --> D["Frame data<br/>constant pool link, return, exceptions"]
-```
-
-For `x + y`: push `x`, push `y`, pop both, add, push the result.
-
-In instance methods, slot 0 of the local variable array is `this`. Static methods have no `this`.
-
-#### Heap
-
-```java
-public static void main(String[] args) {
-    int x = 5;
-    Person p = new Person();
-    p.setName("maaike");
-    p.setHobby("coding");
-}
-```
-
-```mermaid
-flowchart LR
-    subgraph Stack["Stack: main() frame"]
-        X["x = 5"]
-        P["p (reference)"]
-    end
-    subgraph Heap
-        OBJ["Person object<br/>name, hobby"]
-        N["String: maaike"]
-        H["String: coding"]
-    end
-    P --> OBJ
-    OBJ -->|name| N
-    OBJ -->|hobby| H
-```
-
-#### Metaspace
-
-- **What it stores:** runtime information about each loaded class, including method code, constructor code and the constant pool.
-- **Shared:** all threads use the same method area.
-- **Specification vs. implementation:** the JVM specification defines the method area, and HotSpot implements it as Metaspace.
-- **History:** Metaspace replaced PermGen in Java 8.
-- **Memory:** Metaspace uses native memory and can grow as needed, up to any limit you set with -XX:MaxMetaspaceSize.
+#### One stack per thread
 
 ```mermaid
 flowchart LR
@@ -136,36 +105,70 @@ flowchart LR
     end
 ```
 
-#### PC register
+The current methods are `y`, `c` and `k`. Threads cannot see each other's local variables:
 
-- **Purpose:** holds the address of the JVM instruction the thread is currently executing.
-- **One per thread:** each thread has its own PC register.
-- **Thread switching:** lets a thread resume exactly where it stopped.
-- **Native methods:** its value is undefined while a thread runs native code.
-- **Not the call stack:** the PC register tracks the current instruction, while the JVM stack holds the method frames.
+```java
+public class Threads {
+    static void count(String name) {
+        int total = 0;                  // each thread has its own copy
+        for (int i = 0; i < 1_000; i++) {
+            total++;
+        }
+        System.out.println(name + ": " + total);
+    }
 
-#### Native Method Stack
+    public static void main(String[] args) throws InterruptedException {
+        Thread one = new Thread(() -> count("one"));
+        Thread two = new Thread(() -> count("two"));
+        one.start();
+        one.join();
+        two.start();
+        two.join();
+    }
+}
+```
 
-- **Also known as:** C stack.
-- **Purpose:** supports native methods, which are written outside Java (for example, in C).
-- **Similar to the JVM stack:** it holds the data for native code, as the JVM stack does for Java code.
-- **One per thread:** each thread gets its own.
-- **JVM-dependent:** implementation varies, and a JVM without native method support does not need one.
+```text
+one: 1000
+two: 1000
+```
 
-### Variables
+#### When the stack runs out
 
-- **Primitives (8):** `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `boolean`. The variable holds the value itself.
-- **References:** class, array, interface or `null`. The variable holds the location of an object.
-- **Wrappers** (`Integer`, `Boolean`, ...) are objects, so they live on the heap.
+```java
+public class Recursion {
+    static int depth = 0;
 
-A primitive declared **inside a method** is on the stack. A primitive that is a **field of an object** is on the heap, inside that object (explained in Chapter 2).
+    static void dive() {
+        depth++;
+        dive();          // no stopping condition
+    }
 
-### Storing Variables on the Stack
+    public static void main(String[] args) {
+        try {
+            dive();
+        } catch (StackOverflowError e) {
+            System.out.println("Stack overflow after many calls: " + (depth > 1000));
+        }
+    }
+}
+```
 
-- **Use:** the stack holds method variables (primitives and references) during execution.
-- **One per thread:** each thread has its own stack, made of frames.
-- **Method call:** a new frame is added, and removed when the method finishes.
-- **Current method and frame:** the method the thread is executing now, and the frame holding its data.
+```text
+Stack overflow after many calls: true
+```
+
+- `StackOverflowError`: a thread's stack has no room for another frame.
+- `OutOfMemoryError`: there is not enough memory to create a stack for a new thread.
+
+### Elements of a frame
+
+```mermaid
+flowchart LR
+    F["Stack frame"] --> L["Local variable array<br/>this, parameters, locals"]
+    F --> O["Operand stack<br/>workspace for calculations"]
+    F --> D["Frame data<br/>constant pool link, return, exceptions"]
+```
 
 ```mermaid
 block-beta
@@ -199,27 +202,116 @@ block-beta
     class h1,h2,h3 title
 ```
 
-### Current Frame and Current Method
+#### Local variable array
 
-- **LIFO order:** like a stack of plates, only the top frame is accessible.
-- **Current frame:** the top frame, which belongs to the current method (the one executing).
-- **Method call:** a new frame is pushed on top and becomes the current frame.
-- **Method return:** the frame is removed, and control goes back to the caller's frame.
-- **One per thread:** every thread has its own current frame.
+- Holds the method's **parameters and local variables**, accessed by index.
+- Its size is fixed at compile time.
+- `long` and `double` take **two slots**; other types and references take one.
+- In an instance method, index 0 is `this`. A static method has no `this`, so parameters start at 0.
 
-| Thread | Current method |
-|---|---|
-| Thread 1 | `y` |
-| Thread 2 | `c` |
-| Thread 3 | `k` |
+#### Operand stack
 
-### Elements of the Frame
+A scratch pad for calculations, empty when the frame is created. The JVM also uses it to pass arguments and receive return values.
 
-A stack frame holds everything a method needs while it runs.
+```java
+public class Add {
+    static int add(int x, int y) {
+        return x + y;
+    }
+}
+```
 
-- **Local variable array:** stores the method's parameters and local variables, accessed by index.
-- **Operand stack:** a working area where values are pushed, popped and calculated.
-- **Frame data:** holds the constant pool reference and the information for returning and handling exceptions.
+Run `javap -c Add` to see the bytecode:
+
+```text
+0: iload_0      // push x
+1: iload_1      // push y
+2: iadd         // pop both, add, push result
+3: ireturn      // return the top value
+```
+
+#### Frame data
+
+- A reference to the class's **runtime constant pool**.
+- Support for **returning** to the caller and **handling exceptions**.
+- **Dynamic linking:** symbolic names are resolved to real classes, methods and fields.
+
+### The heap
+
+All threads share the heap. Objects are created there with `new`, and you reach them only through references.
+
+```java
+public class HeapDemo {
+    static class Person {
+        private String name;
+        private String hobby;
+
+        void setName(String name)   { this.name = name; }
+        void setHobby(String hobby) { this.hobby = hobby; }
+        public String toString()    { return name + " likes " + hobby; }
+    }
+
+    public static void main(String[] args) {
+        int x = 5;
+        Person p = new Person();
+        p.setName("maaike");
+        p.setHobby("coding");
+
+        Person same = p;          // copies the reference, not the object
+        same.setHobby("reading");
+
+        System.out.println(x);
+        System.out.println(p);
+    }
+}
+```
+
+```text
+5
+maaike likes reading
+```
+
+`p` and `same` point to **one object**, so a change through `same` is visible through `p`.
+
+```mermaid
+flowchart LR
+    subgraph S["Stack area for thread 1"]
+        subgraph F["Frame for method main"]
+            x["int x = 5"]
+            p["Person p = reference"]
+        end
+    end
+    subgraph H["Heap area"]
+        o["Person object<br/>String name = #quot;maaike#quot;<br/>String hobby = #quot;coding#quot;"]
+    end
+    p --> o
+```
+
+*Stack and heap after `setHobby("coding")`, before `same` is created*
+
+`name` and `hobby` are references too. Each points to a separate `String` object:
+
+```mermaid
+flowchart LR
+    subgraph Stack["Stack: main() frame"]
+        X["x = 5"]
+        P["p (reference)"]
+    end
+    subgraph Heap
+        OBJ["Person object<br/>name, hobby"]
+        N["String: maaike"]
+        H["String: coding"]
+    end
+    P --> OBJ
+    OBJ -->|name| N
+    OBJ -->|hobby| H
+```
+
+If the heap has no room for a new object, even after garbage collection, you get `OutOfMemoryError`.
+
+### Method area and Metaspace
+
+The **method area** is the specification's name. **Metaspace** is HotSpot's implementation since Java 8, replacing **PermGen**.
 
 ```mermaid
 flowchart LR
@@ -242,39 +334,33 @@ flowchart LR
     style LEFT fill:none,stroke:none
 ```
 
-#### The Array of Local Variables
+- Stores class metadata: structure, method bytecode, constant pool and annotations.
+- Uses **native memory** and grows as needed, up to `-XX:MaxMetaspaceSize` if set.
+- **Static variables:** their values are stored on the heap in HotSpot, although many descriptions list them here.
 
-- **Stores:** the method's parameters and local variables, accessed by index.
-- **Size:** fixed at compile time.
-- **One slot:** `byte`, `short`, `int`, `char`, `float`, `boolean` and references.
-- **Two slots:** `long` and `double` (64-bit).
-- **Instance method:** index 0 holds `this`, and parameters start at index 1.
-- **Static method:** there is no `this`, so parameters start at index 0.
+### PC register
 
-#### The Operand Stack
+- Holds the address of the JVM instruction its thread is executing.
+- Lets a thread resume in the right place after being paused.
+- Is undefined while the thread runs a native method.
+- Is **not** the call stack.
 
-- **Purpose:** a working area for calculations, empty when the frame is created.
-- **Example, `x + y`:** push `x`, push `y`, pop both, add, then push the result.
-- **Method calls:** also used to pass parameters and receive return values.
+### Native method stack
 
-#### Frame Data
+- Also called the **C stack**.
+- Supports methods written in languages such as C.
+- Each thread has its own; how it works depends on the JVM.
 
-- **Constant pool reference:** points to the runtime constant pool of the current method's class.
-- **Method completion:** supports normal return and exception handling.
-- **Dynamic linking:** symbolic names in the constant pool are resolved to actual classes, methods and fields at runtime.
+### Variables: primitives and references
 
-#### Values on the Stack
+| Kind | Holds | Examples |
+|---|---|---|
+| Primitive | The value itself | `int x = 5;` |
+| Reference | The way to reach an object, or `null` | `Person p = new Person();` |
 
-- **Primitive locals:** the value is stored directly in the frame.
-- **Objects:** stored on the heap, with only the reference in the frame.
-- **Wrapper classes:** `Integer`, `Boolean` and others are objects, unlike `int` and `boolean`.
-- **After the method ends:** its frame and local values are removed.
+Local variables are in the stack frame. Fields are on the heap, inside their object.
 
-#### Primitives and Wrapper Classes
-
-- **Primitives:** start with a lowercase letter and hold the value itself.
-- **Wrappers:** are classes that start with a capital letter, so their instances are objects on the heap.
-- **Names:** most differ only in the first letter, but `int` and `char` become `Integer` and `Character`.
+#### Primitives and wrappers
 
 | Primitive | Wrapper |
 |---|---|
@@ -287,103 +373,84 @@ flowchart LR
 | `char` | `Character` |
 | `boolean` | `Boolean` |
 
-#### Creating Objects in Java
-
-- **Object:** a bundle of values, created from a class.
-- **`new` keyword:** creates the object on the heap.
-
-~~~java
-Person p = new Person();
-~~~
-
-Here, `p` is a reference to the new `Person` object. As a local variable, `p` is on the stack.
-
-#### Storing Objects on the Heap
-
-- **Holds:** all objects in the application.
-- **Access:** only through a reference, which has a type.
-- **Sharing:** any code or thread that has the reference can access the object.
-- **Object contents:** primitive fields are stored directly, while object fields hold references.
-- **Error:** `OutOfMemoryError` is thrown when the heap has no room for a new object.
+Wrappers are objects. Compare them with `equals()`, not `==`:
 
 ```java
-public static void main(String[] args) {
-    int x = 5;
-    Person p = new Person();
-    p.setName("maaike");
-    p.setHobby("coding");
+public class Wrappers {
+    public static void main(String[] args) {
+        Integer a = 127, b = 127;
+        Integer c = 128, d = 128;
+
+        System.out.println(a == b);
+        System.out.println(c == d);
+        System.out.println(c.equals(d));
+    }
 }
 ```
 
-```mermaid
-flowchart LR
-    subgraph S["Stack area for thread 1"]
-        subgraph F["Frame for method main"]
-            x["int x = 5"]
-            p["Person p = reference"]
-        end
-    end
-    subgraph H["Heap area"]
-        o["Person object<br/>String name = #quot;maaike#quot;<br/>String hobby = #quot;coding#quot;"]
-    end
-    p --> o
+```text
+true
+false
+true
 ```
 
-*Figure : Connection between the stack and the heap*
+`==` compares references. Java caches `Integer` values from -128 to 127, so `a` and `b` are the same object. With default settings, `c` and `d` are not.
 
-#### Exploring the Metaspace
+### Summary
 
-- **Holds:** the class metadata needed at runtime.
-- **Specification:** it is HotSpot's implementation of the method area.
-- **History:** replaced PermGen in Java 8.
-- **Metadata includes:** the internal class structure (`Klass`), method bytecode, the constant pool and annotations.
-
-#### Chapter Summary
-
-- **Computer memory:** programs run in main memory (mainly RAM), not in storage.
-- **JVM components:** class loader, runtime data areas and execution engine.
-- **Runtime data areas:** heap, stack, method area, PC register and native method stack.
 - **Stack:** method frames, private to each thread.
-- **Heap:** objects, shared across the application.
+- **Heap:** objects, shared by all threads.
 - **Metaspace:** class metadata.
+- **PC register:** the current instruction.
+- **Native method stack:** native code.
+- **Primitives** hold values; **references** point to objects.
 
 ## Primitives and Objects in Java Memory
 
-- **Primitives:** local variables and parameters are on the stack; instance fields are on the heap, inside their object.
-- **Objects:** live on the heap.
-- **References:** on the stack if local, inside the object if they are fields.
+### The one idea to remember
 
-#### Object instantiation errors
+A method's local variables live in its **stack frame**. Objects live on the **heap**. A variable never holds an object itself, only a **reference** to it, which you can think of as the object's address.
+
+| What | Where it lives | Holds |
+|---|---|---|
+| Local primitive or parameter | Stack | The value |
+| Local reference or parameter | Stack | A reference to an object |
+| Primitive field | Heap, inside its object | The value |
+| Reference field | Heap, inside its object | A reference to another object |
+
+The eight primitives are `byte`, `short`, `int`, `long`, `float`, `double`, `char` and `boolean`.
+
+### What you cannot instantiate
+
+`new` builds an object from a **concrete** class. An interface only lists what a type can do, and an abstract class is deliberately incomplete, so neither can be built.
 
 ```java
 interface Walkable {}
 abstract class Human {}
 class Person extends Human implements Walkable {}
 
-Human h = new Human();       // compile error
-Walkable w = new Walkable(); // compile error
+Human h = new Human();       // compile error: Human is abstract
+Walkable w = new Walkable(); // compile error: Walkable is an interface
 ```
 
-Abstract classes and interfaces can be reference types, but you cannot create objects from them.
+### The fix
 
-#### The errors fixed
+Keep the general type on the left and create a concrete class on the right.
 
 ```java
 Human h = new Person();
-System.out.println(h.toString());
-
 Walkable w = new Person();
-System.out.println(w.toString());
 ```
 
-`new` needs a concrete class. It creates the object on the heap and returns a reference to it.
+- The **left side** is the reference type. It decides which methods you may call.
+- The **right side** is the object type. It decides which version of a method runs.
 
-#### Stack and heap code
+### Code to trace
 
 ```java
-class Person extends Human implements Walkable {
-    private String name;
-    private int age;
+class Person {
+    private String name;   // reference field
+    private int age;       // primitive field
 
     Person(String aName, int aAge) {
         name = aName;
@@ -408,58 +475,95 @@ public class StackAndHeap {
 }
 ```
 
-`x` is a local primitive, `joeBloggs` is a local reference, and `name` and `age` are fields.
-
-#### Stack and heap
+### Stack and heap for that code
 
 ```mermaid
-flowchart LR
-    subgraph S["Stack"]
-        T["toString() frame (top)<br/>decoratedName"]
-        P["println() frame"]
-        M["main() frame (bottom)<br/>args, x = 0, joeBloggs"]
-    end
-    subgraph H["Heap"]
-        O["Person object<br/>name, age = 23"]
-        A["String[] object<br/>length 0"]
-        R["My name is Joe Bloggs and<br/>I am 23 years old."]
-        subgraph SP["String Pool"]
-            J["Joe Bloggs"]
-            L1["My name is"]
-            L2["and I am"]
-            L3["years old."]
-        end
-    end
-    M -->|joeBloggs| O
-    M -.->|args| A
-    O -->|name| J
-    T -->|decoratedName| R
+block-beta
+    columns 5
+    st["Stack (for this thread)"] space ht["The Heap"] space pt["String Pool"]
+    space space P["Person object<br/>name<br/>age: 23"] space n1["#quot;Joe Bloggs#quot;"]
+    ts["Frame for method toString()"] space space space n2["#quot;My name is #quot;"]
+    dn["decoratedName"] space space space n3["#quot; and I am #quot;"]
+    pl["Frame for method println()"] space space space n4["#quot; years old.#quot;"]
+    mn["Frame for method main()"] space space space space
+    args["args"] space SA["String[] object<br/>length: 0"] space space
+    x["x: 0"] space space space space
+    jb["joeBloggs"] space space space space
+    space space n5["#quot;My name is Joe Bloggs and<br/>I am 23 years old.#quot;"] space space
+
+    jb --> P
+    args -.-> SA
+    P --> n1
+    dn --> n5
+
+    classDef title fill:none,stroke:none,font-weight:bold
+    classDef frame fill:none,stroke:none
+    class st,ht,pt title
+    class ts,mn frame
+    style dn stroke:#5b9bd5,stroke-width:3px
 ```
 
-Frames stack up as `main()` calls `println()`, with `toString()` on top. String literals are in the String Pool.
+Step by step:
 
-**Correction:** the book draws the joined result inside the String Pool. A string built at runtime is an ordinary heap object, so it is shown outside the pool here.
+1. `main()` gets a frame holding `args`, `x` and `joeBloggs`.
+2. `new Person(...)` creates the object on the heap, and `joeBloggs` points to it.
+3. The object's `name` points to `"Joe Bloggs"` in the **String Pool**, where string literals are shared.
+4. `toString()` builds a new string, referenced by `decoratedName`.
 
-#### Call-by-value code
+**Two corrections to the book's figure:**
+
+- A string joined at runtime is an **ordinary heap object**, not a String Pool entry. It is shown outside the pool here.
+- With `println(joeBloggs.toString())`, `toString()` finishes **before** `println()` starts, so their frames are not stacked together. They would be with `println(joeBloggs)`, where `println()` calls `toString()` itself.
+
+### Call-by-value
+
+Java **always passes a copy**. For a primitive it copies the value. For an object it copies the reference, **not the object**.
+
+Think of the reference as a house address written on paper. Passing it gives the method a photocopy. The method can repaint the house, but writing a new address on its photocopy does not change your paper.
 
 ```java
-// Person has name, age, getters and setters
-public static void main(String[] args) {
-    int age = 20;
-    Person john = new Person("John", age);
-    change(john, age);
-    System.out.println(john.getName() + " " + age); // Michael 20
-}
+public class CallByValue {
+    static class Person {
+        private String name;
+        Person(String name) { this.name = name; }
+        String getName() { return name; }
+        void setName(String name) { this.name = name; }
+    }
 
-public static void change(Person adult, int age) {
-    age = 90;
-    adult.setName("Michael");
+    public static void main(String[] args) {
+        int age = 20;
+        Person john = new Person("John");
+
+        change(john, age);
+        System.out.println(john.getName() + " " + age);
+
+        reassign(john);
+        System.out.println(john.getName());
+    }
+
+    static void change(Person adult, int age) {
+        age = 90;                 // changes only the local copy
+        adult.setName("Michael"); // changes the shared object
+    }
+
+    static void reassign(Person adult) {
+        adult = new Person("Sara"); // repoints only the local copy
+    }
 }
 ```
 
-Java always passes a **copy**: a copy of the value for a primitive, and a copy of the reference for an object.
+Output:
 
-#### Initial state
+```text
+Michael 20
+Michael
+```
+
+- `age` stays 20 because only the copy changed.
+- The name becomes `Michael` because both references point to one object.
+- `reassign()` has no visible effect because it only repoints its own copy.
+
+### Before change() is called
 
 ```mermaid
 flowchart LR
@@ -476,9 +580,7 @@ flowchart LR
     O -->|name| J
 ```
 
-Before `change()` is called, `main()` holds `age` and a reference to the `Person`.
-
-#### Entering change()
+### Entering change()
 
 ```mermaid
 flowchart LR
@@ -497,9 +599,9 @@ flowchart LR
     O -->|name| J
 ```
 
-The new frame gets copies. `john` and `adult` refer to the **same object**.
+The new frame has its own `age` and `adult`. Both `john` and `adult` point to the **same object**.
 
-#### Exiting change()
+### Just before change() returns
 
 ```mermaid
 flowchart LR
@@ -519,9 +621,9 @@ flowchart LR
     O -->|name| K
 ```
 
-Only the copy of `age` changes to 90. The shared object's `name` now refers to `Michael`.
+The copy of `age` is now 90, and the shared object's `name` points to `"Michael"`.
 
-#### After change() returns
+### After change() returns
 
 ```mermaid
 flowchart LR
@@ -539,32 +641,46 @@ flowchart LR
     O -->|name| K
 ```
 
-The `change()` frame is gone. `age` is still 20, but the name change remains.
+The frame for `change()` is gone, along with its copies. The change to the object stays.
 
 **Correction:** the book says `"John"` can now be garbage collected. As a literal, it normally stays in the pool while its class remains loaded.
 
-#### Code with escaping references
+### Escaping references
+
+`private` stops outside code from naming a field. It does **not** stop that code from changing the object the field points to, if it has another reference to it. That is an **escaping reference**.
 
 ```java
-class Person {
-    private StringBuilder name;
-    Person(StringBuilder name) { this.name = name; }
-    public StringBuilder getName() { return name; }
+public class Escaping {
+    static class Person {
+        private final StringBuilder name;
+        Person(StringBuilder name) { this.name = name; }
+        StringBuilder getName() { return name; }
+    }
+
+    public static void main(String[] args) {
+        StringBuilder sb = new StringBuilder("Dan");
+        Person p = new Person(sb);
+
+        sb.append("Dan");                 // change from outside
+        System.out.println(p.getName());
+
+        StringBuilder sb2 = p.getName();
+        sb2.append("Dan");                // change through the getter
+        System.out.println(p.getName());
+    }
 }
-
-StringBuilder sb = new StringBuilder("Dan");
-Person p = new Person(sb);
-sb.append("Dan");
-System.out.println(p.getName()); // DanDan
-
-StringBuilder sb2 = p.getName();
-sb2.append("Dan");
-System.out.println(p.getName()); // DanDanDan
 ```
 
-The field is private, yet outside code can change it, because `StringBuilder` is mutable and its reference is shared.
+Output:
 
-#### Escaping reference on the way in
+```text
+DanDan
+DanDanDan
+```
+
+`Person` offers no setter, yet its name changed twice.
+
+### Escaping on the way in
 
 ```mermaid
 flowchart LR
@@ -580,9 +696,9 @@ flowchart LR
     O -->|name| B
 ```
 
-The constructor stores the caller's reference, so `sb` and `name` point to one object.
+The constructor stores the caller's reference, so `sb` and `name` are the same object.
 
-#### Escaping reference on the way out
+### Escaping on the way out
 
 ```mermaid
 flowchart LR
@@ -599,23 +715,48 @@ flowchart LR
     O -->|name| B
 ```
 
-`getName()` hands out the same reference, so `sb2` can change the field too.
+`getName()` returns the field's own reference, so `sb2` is a third way to reach the same object.
 
-#### Fixed with defensive copying
+### Defensive copying
+
+Copy the mutable object **when it comes in** and **when it goes out**.
 
 ```java
-Person(StringBuilder name) {
-    this.name = new StringBuilder(name.toString()); // copy in
-}
+public class Defensive {
+    static class Person {
+        private final StringBuilder name;
 
-public StringBuilder getName() {
-    return new StringBuilder(name.toString());      // copy out
+        Person(StringBuilder name) {
+            this.name = new StringBuilder(name.toString()); // copy in
+        }
+
+        StringBuilder getName() {
+            return new StringBuilder(name.toString());      // copy out
+        }
+    }
+
+    public static void main(String[] args) {
+        StringBuilder sb = new StringBuilder("Dan");
+        Person p = new Person(sb);
+
+        sb.append("Dan");
+        System.out.println(p.getName());
+
+        StringBuilder sb2 = p.getName();
+        sb2.append("Dan");
+        System.out.println(p.getName());
+    }
 }
 ```
 
-With the same `main()` code, both lines now print `Dan`.
+Output:
 
-#### Stack and heap after the fix
+```text
+Dan
+Dan
+```
+
+### Stack and heap after the fix
 
 ```mermaid
 flowchart LR
@@ -636,12 +777,419 @@ flowchart LR
     M -->|sb2| B4
 ```
 
-Each copy is a separate object. The one held by `name` (2) stays `Dan`; 3 and 5 are temporary copies made for printing.
+| Object | Created by | Reachable through |
+|---|---|---|
+| 1 | `new StringBuilder("Dan")` in `main()` | `sb` |
+| 2 | Copy in the constructor | `name` |
+| 3 | First `getName()`, for printing | Nothing afterwards |
+| 4 | Second `getName()` | `sb2` |
+| 5 | Third `getName()`, for printing | Nothing afterwards |
 
-#### Summary
+Objects 3 and 5 become garbage.
 
-- Objects are created only from concrete classes.
-- Java is always call-by-value, including for references.
-- Protect mutable fields by copying them on the way in and on the way out.
+### Going further: collections
 
-## 
+*Not in the figures, but a common interview follow-up.* Lists are mutable too. `List.copyOf` takes a copy that cannot be modified.
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class Team {
+    record Squad(List<String> members) {
+        Squad {
+            members = List.copyOf(members); // unmodifiable copy
+        }
+    }
+
+    public static void main(String[] args) {
+        List<String> names = new ArrayList<>(List.of("Ana", "Ben"));
+        Squad squad = new Squad(names);
+
+        names.add("Cal");
+        System.out.println(squad.members());
+
+        try {
+            squad.members().add("Dee");
+        } catch (UnsupportedOperationException e) {
+            System.out.println("cannot modify");
+        }
+    }
+}
+```
+
+Output:
+
+```text
+[Ana, Ben]
+cannot modify
+```
+
+The copy is **shallow**: if the elements themselves are mutable, they are still shared.
+
+### Summary
+
+- Local variables are on the stack; objects and their fields are on the heap.
+- Only concrete classes can be instantiated.
+- Java is always call-by-value.
+- An immutable type such as `String` is safe to share.
+- Copy mutable objects on the way in and on the way out.
+
+## Zooming In on the Heap Space
+
+### The big idea
+
+Most objects die young. A loop variable's object or a temporary string is often useless moments after it is created. So the heap is split by **age**: new objects go to one area that is cleaned often and cheaply, and long-lived objects move to another that is cleaned rarely.
+
+### Live objects and GC roots
+
+An object is **live** if it can be reached by following references from a **GC root**. Anything unreachable is **garbage**.
+
+Common GC roots:
+
+- local variables on thread stacks
+- active threads
+- static variables
+- JNI references held for native code
+
+```mermaid
+flowchart LR
+    R["GC root<br/>(local variable)"] --> A["Object A<br/>live"] --> B["Object B<br/>live"]
+    C["Object C<br/>garbage"] --> D["Object D<br/>garbage"]
+```
+
+C refers to D, but no root reaches C, so **both** are garbage.
+
+#### Try it
+
+```java
+import java.lang.ref.WeakReference;
+
+public class Reachability {
+    public static void main(String[] args) {
+        Object kept = new Object();
+        Object dropped = new Object();
+
+        // weak references let us watch objects without keeping them alive
+        WeakReference<Object> watchKept = new WeakReference<>(kept);
+        WeakReference<Object> watchDropped = new WeakReference<>(dropped);
+
+        dropped = null;   // no GC root can reach that object now
+        System.gc();      // request a collection (not guaranteed)
+
+        System.out.println("kept alive:    " + (watchKept.get() != null));
+        System.out.println("dropped alive: " + (watchDropped.get() != null));
+        System.out.println(kept != null);   // keeps 'kept' in use until here
+    }
+}
+```
+
+Output in my run on OpenJDK 21:
+
+```text
+kept alive:    true
+dropped alive: false
+true
+```
+
+### The heap generations
+
+```mermaid
+flowchart LR
+    subgraph H["Heap"]
+        subgraph Y["Young generation"]
+            E["Eden<br/>new objects"]
+            S0["Survivor S0"]
+            S1["Survivor S1"]
+        end
+        O["Old generation (tenured)<br/>long-lived objects"]
+    end
+    E --> S0
+    S0 <--> S1
+    S1 --> O
+```
+
+| Space | Holds | Cleaned by |
+|---|---|---|
+| Eden | Newly created objects | Minor GC |
+| S0 and S1 | Objects that survived at least one minor GC | Minor GC |
+| Old generation | Long-lived objects | Major GC, when it fills |
+
+- The two survivor spaces are the same size.
+- One is always kept empty, ready to receive survivors.
+
+### The minor GC algorithm
+
+A minor GC runs when eden has no room for a new object. In my own words:
+
+```text
+target = the empty survivor space
+source = the other survivor space
+
+for each live object in eden:
+    copy to target, age = 1
+
+for each live object in source:
+    age = age + 1
+    if age >= tenuring threshold:
+        move to old generation
+    else:
+        copy to target
+
+clear eden and source      // whatever is left is garbage
+allocate the new object in eden
+swap target and source for next time
+```
+
+**Why copy?** Only live objects are touched. Clearing the rest costs almost nothing, and the survivors end up packed together with no gaps.
+
+### Minor GC with S0 as the target
+
+```mermaid
+flowchart LR
+    E["Eden"] -->|"live, age = 1"| S0["S0 (target)"]
+    S1["S1 (source)"] -->|"young survivors, age + 1"| S0
+    S1 -->|"old enough"| T["Old generation"]
+```
+
+### Minor GC with S1 as the target
+
+The next run swaps the roles.
+
+```mermaid
+flowchart LR
+    E["Eden"] -->|"live, age = 1"| S1["S1 (target)"]
+    S0["S0 (source)"] -->|"young survivors, age + 1"| S1
+    S0 -->|"old enough"| T["Old generation"]
+```
+
+### Worked example
+
+In the diagrams below, **green** is live, **red** is garbage and **blue** is newly allocated. The number after a letter is the object's age.
+
+### Before minor GC 1
+
+```mermaid
+flowchart TB
+    subgraph E["Eden"]
+        direction LR
+        n1["A"] ~~~ n2["B"] ~~~ n3["C"] ~~~ n4["D"] ~~~ n5["E"] ~~~ n6["F"] ~~~ n7["G"]
+    end
+    subgraph A["S0"]
+        direction LR
+        n8["empty"]
+    end
+    subgraph B["S1"]
+        direction LR
+        n9["empty"]
+    end
+    subgraph T["Old generation (tenured)"]
+        direction LR
+        n10["empty"]
+    end
+    E ~~~ A ~~~ B ~~~ T
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    class n1,n4,n7 dead
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class n2,n3,n5,n6 live
+    classDef free fill:none,stroke-dasharray:4
+    class n8,n9,n10 free
+```
+
+The JVM wants to create object **H**, but eden has no room. A, D and G are garbage.
+
+### After minor GC 1
+
+```mermaid
+flowchart TB
+    subgraph E["Eden"]
+        direction LR
+        n1["H"]
+    end
+    subgraph A["S0 (target)"]
+        direction LR
+        n2["B 1"] ~~~ n3["C 1"] ~~~ n4["E 1"] ~~~ n5["F 1"]
+    end
+    subgraph B["S1"]
+        direction LR
+        n6["empty"]
+    end
+    subgraph T["Old generation (tenured)"]
+        direction LR
+        n7["empty"]
+    end
+    E ~~~ A ~~~ B ~~~ T
+    classDef new fill:#9cc3e6,stroke:#2f5d8a,color:#000
+    class n1 new
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class n2,n3,n4,n5 live
+    classDef free fill:none,stroke-dasharray:4
+    class n6,n7 free
+```
+
+B, C, E and F are copied to S0 with age 1. Eden is cleared and H is allocated.
+
+### Before minor GC 2
+
+```mermaid
+flowchart TB
+    subgraph E["Eden"]
+        direction LR
+        n1["H"] ~~~ n2["I"] ~~~ n3["J"] ~~~ n4["K"] ~~~ n5["L"] ~~~ n6["M"]
+    end
+    subgraph A["S0 (source)"]
+        direction LR
+        n7["B 1"] ~~~ n8["C 1"] ~~~ n9["E 1"] ~~~ n10["F 1"]
+    end
+    subgraph B["S1 (target)"]
+        direction LR
+        n11["empty"]
+    end
+    subgraph T["Old generation (tenured)"]
+        direction LR
+        n12["empty"]
+    end
+    E ~~~ A ~~~ B ~~~ T
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    class n1,n5,n6,n7 dead
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class n2,n3,n4,n8,n9,n10 live
+    classDef free fill:none,stroke-dasharray:4
+    class n11,n12 free
+```
+
+The JVM wants to create **N**. H, L, M and B are now garbage.
+
+### After minor GC 2
+
+```mermaid
+flowchart TB
+    subgraph E["Eden"]
+        direction LR
+        n1["N"]
+    end
+    subgraph A["S0 (source)"]
+        direction LR
+        n2["empty"]
+    end
+    subgraph B["S1 (target)"]
+        direction LR
+        n3["C 2"] ~~~ n4["E 2"] ~~~ n5["F 2"] ~~~ n6["I 1"] ~~~ n7["J 1"] ~~~ n8["K 1"]
+    end
+    subgraph T["Old generation (tenured)"]
+        direction LR
+        n9["empty"]
+    end
+    E ~~~ A ~~~ B ~~~ T
+    classDef new fill:#9cc3e6,stroke:#2f5d8a,color:#000
+    class n1 new
+    classDef free fill:none,stroke-dasharray:4
+    class n2,n9 free
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class n3,n4,n5,n6,n7,n8 live
+```
+
+C, E and F move to S1 and become age 2. I, J and K arrive from eden with age 1.
+
+### Objects move to the old generation
+
+```mermaid
+flowchart TB
+    subgraph E["Eden"]
+        direction LR
+        n1["X"]
+    end
+    subgraph A["S0 (target)"]
+        direction LR
+        n2["J 14"] ~~~ n3["P 8"] ~~~ n4["S 3"]
+    end
+    subgraph B["S1 (source)"]
+        direction LR
+        n5["empty"]
+    end
+    subgraph T["Old generation (tenured)"]
+        direction LR
+        n6["E 15"] ~~~ n7["F 15"]
+    end
+    E ~~~ A ~~~ B ~~~ T
+    classDef new fill:#9cc3e6,stroke:#2f5d8a,color:#000
+    class n1 new
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class n2,n3,n4,n6,n7 live
+    classDef free fill:none,stroke-dasharray:4
+    class n5 free
+```
+
+Many collections later, E and F reach age 15, the default threshold, and are moved to the old generation. Minor GCs no longer copy them. J, P and S are still young enough to stay.
+
+### Watch it happen
+
+This program keeps a few arrays and throws thousands away:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class MinorGc {
+    public static void main(String[] args) {
+        List<byte[]> longLived = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            longLived.add(new byte[10 * 1024]);       // stays reachable
+        }
+        for (int i = 0; i < 2_000; i++) {
+            byte[] shortLived = new byte[100 * 1024]; // garbage right away
+        }
+        System.out.println("Kept " + longLived.size() + " arrays");
+    }
+}
+```
+
+Run it with a small heap, the simple serial collector and GC logging:
+
+```bash
+javac MinorGc.java
+java -Xms20m -Xmx20m -Xmn10m -XX:+UseSerialGC -Xlog:gc,gc+heap=debug,gc+age=trace MinorGc
+```
+
+Lines picked from my run (timestamps removed, and your numbers will differ):
+
+```text
+GC(0) DefNew: 8130K(9216K)->281K(9216K) Eden: 8130K(8192K)->0K(8192K) From: 0K(1024K)->281K(1024K)
+GC(0) Pause Young (Allocation Failure) 8M->1M(19M) 1.101ms
+GC(1) - age   2:     288056 bytes,     288056 total
+```
+
+- `Eden ... ->0K`: eden is emptied.
+- `From`: the survivor space now holds what survived.
+- `age 2`: the same data survived a second collection.
+- `Allocation Failure`: the normal reason for a minor GC, not an error.
+
+### JVM flags
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `-Xms`, `-Xmx` | Initial and maximum heap size | Depends on the machine |
+| `-Xmn` | Young generation size | Set by the JVM |
+| `-XX:NewSize`, `-XX:MaxNewSize` | Initial and maximum young size | Set by the JVM |
+| `-XX:NewRatio=3` | Old to young is 3:1, so young is 25% of the heap | 2 |
+| `-XX:SurvivorRatio=6` | Eden is 6 times one survivor, so each survivor is 1/8 of young | 8 |
+| `-XX:MaxTenuringThreshold` | Highest age before promotion (0 to 16) | 15 |
+| `-XX:PretenureSizeThreshold` | Larger objects go straight to old | 0 (off) |
+
+The book suggests keeping the young generation at 25% to 33% of the heap. Treat that as a starting point and measure your own application.
+
+### What to know beyond the book
+
+- **G1 is usually the default** since Java 9. It splits the heap into many small regions, each acting as eden, survivor or old. The generations still exist, but not as three solid blocks.
+- **Promotion can happen early.** If a survivor space fills up, objects move to the old generation before reaching the maximum age.
+- **`MaxTenuringThreshold=16`** means "never promote by age". OpenJDK 21 rejects anything higher, although the book speaks of any value above 15.
+- **`PretenureSizeThreshold`** works with the serial collector, not with G1.
+- **Eden gaps:** the book mentions fragmentation in eden. HotSpot's copying collectors empty eden and allocate in order, so this is not normally the trigger.
+
+### Summary
+
+- The heap has a **young generation** (eden, S0, S1) and an **old generation**.
+- New objects start in eden.
+- A **minor GC** copies live objects to the empty survivor space and clears the rest.
+- Survivors age, and old enough ones are **promoted**.
+- A **major GC** cleans the old generation and costs more.
