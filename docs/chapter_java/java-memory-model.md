@@ -306,6 +306,31 @@ Here, `p` is a reference to the new `Person` object. As a local variable, `p` is
 - **Object contents:** primitive fields are stored directly, while object fields hold references.
 - **Error:** `OutOfMemoryError` is thrown when the heap has no room for a new object.
 
+```java
+public static void main(String[] args) {
+    int x = 5;
+    Person p = new Person();
+    p.setName("maaike");
+    p.setHobby("coding");
+}
+```
+
+```mermaid
+flowchart LR
+    subgraph S["Stack area for thread 1"]
+        subgraph F["Frame for method main"]
+            x["int x = 5"]
+            p["Person p = reference"]
+        end
+    end
+    subgraph H["Heap area"]
+        o["Person object<br/>String name = #quot;maaike#quot;<br/>String hobby = #quot;coding#quot;"]
+    end
+    p --> o
+```
+
+*Figure : Connection between the stack and the heap*
+
 ## Exploring the Metaspace
 
 - **Holds:** the class metadata needed at runtime.
