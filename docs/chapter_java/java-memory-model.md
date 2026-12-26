@@ -835,7 +835,7 @@ The copy is **shallow**: if the elements themselves are mutable, they are still 
 - An immutable type such as `String` is safe to share.
 - Copy mutable objects on the way in and on the way out.
 
-## Zooming In on the Heap Space
+## Detail about the Heap Space
 
 ### The big idea
 
@@ -884,7 +884,7 @@ public class Reachability {
 }
 ```
 
-Output in my run on OpenJDK 21:
+Output:
 
 ```text
 kept alive:    true
@@ -894,19 +894,10 @@ true
 
 ### The heap generations
 
-```mermaid
-flowchart LR
-    subgraph H["Heap"]
-        subgraph Y["Young generation"]
-            E["Eden<br/>new objects"]
-            S0["Survivor S0"]
-            S1["Survivor S1"]
-        end
-        O["Old generation (tenured)<br/>long-lived objects"]
-    end
-    E --> S0
-    S0 <--> S1
-    S1 --> O
+```{figure} image/java-memory-model/heap-generations.svg
+:alt: Heap generations
+:width: 600px
+:align: center
 ```
 
 | Space | Holds | Cleaned by |
@@ -945,22 +936,20 @@ swap target and source for next time
 
 ### Minor GC with S0 as the target
 
-```mermaid
-flowchart LR
-    E["Eden"] -->|"live, age = 1"| S0["S0 (target)"]
-    S1["S1 (source)"] -->|"young survivors, age + 1"| S0
-    S1 -->|"old enough"| T["Old generation"]
+```{figure} image/java-memory-model/minor_gc_with_s0_as_the_target.svg
+:alt: Minor GC with S0 as the target
+:width: 600px
+:align: center
 ```
 
 ### Minor GC with S1 as the target
 
 The next run swaps the roles.
 
-```mermaid
-flowchart LR
-    E["Eden"] -->|"live, age = 1"| S1["S1 (target)"]
-    S0["S0 (source)"] -->|"young survivors, age + 1"| S1
-    S0 -->|"old enough"| T["Old generation"]
+```{figure} image/java-memory-model/minor_gc_with_s1_as_the_target.svg
+:alt: Minor GC with S0 as the target
+:width: 600px
+:align: center
 ```
 
 ### Worked example
@@ -1183,7 +1172,7 @@ The book suggests keeping the young generation at 25% to 33% of the heap. Treat 
 - **G1 is usually the default** since Java 9. It splits the heap into many small regions, each acting as eden, survivor or old. The generations still exist, but not as three solid blocks.
 - **Promotion can happen early.** If a survivor space fills up, objects move to the old generation before reaching the maximum age.
 - **`MaxTenuringThreshold=16`** means "never promote by age". OpenJDK 21 rejects anything higher, although the book speaks of any value above 15.
-- **`PretenureSizeThreshold`** works with the serial collector, not with G1.
+- **`PretenureSiz eThreshold`** works with the serial collector, not with G1.
 - **Eden gaps:** the book mentions fragmentation in eden. HotSpot's copying collectors empty eden and allocate in order, so this is not normally the trigger.
 
 ### Summary
@@ -1193,3 +1182,1298 @@ The book suggests keeping the young generation at 25% to 33% of the heap. Treat 
 - A **minor GC** copies live objects to the empty survivor space and clears the rest.
 - Survivors age, and old enough ones are **promoted**.
 - A **major GC** cleans the old generation and costs more.
+
+## Freeing Memory with Garbage Collection
+
+### The big idea
+
+Memory that is no longer needed must be freed, or the application eventually runs out. In Java the **garbage collector (GC)** does this for you, in two phases:
+
+1. **Mark:** find the objects that are still reachable.
+2. **Sweep:** reclaim the space used by everything else.
+
+### When is an object eligible for GC?
+
+An object is **eligible** when it cannot be reached from a **GC root**, directly or through other objects. Local variables on a stack are the most familiar roots; static variables and active threads are others.
+
+The simplest case:
+
+```java
+Object o = new Object();
+System.out.println(o);
+o = null;                 // nothing refers to the object any more
+```
+
+"Eligible" does not mean "removed now". The collector decides when to run.
+
+#### A trickier case
+
+```java
+import java.lang.ref.WeakReference;
+import java.util.Arrays;
+import java.util.List;
+
+public class Eligibility {
+    static class Person { }
+
+    static void report(String step, WeakReference<?> first) {
+        System.gc(); // a request, not a guarantee
+        System.out.println(step + ": first Person alive = " + (first.get() != null));
+    }
+
+    public static void main(String[] args) {
+        Person p1 = new Person();                              // 1
+        Person p2 = new Person();                              // 2
+        Person p3 = new Person();                              // 3
+        List<Person> persons = Arrays.asList(p1, p2, p3);      // 4
+        WeakReference<Person> watch = new WeakReference<>(p1); // only observes
+
+        p1 = null;                                             // 5
+        report("after line 5", watch);
+        System.out.println("list size = " + persons.size());
+
+        persons = null;                                        // 6
+        report("after line 6", watch);
+    }
+}
+```
+
+Output from my run on OpenJDK 21:
+
+```text
+after line 5: first Person alive = true
+list size = 3
+after line 6: first Person alive = false
+```
+
+#### After line 4
+
+```mermaid
+flowchart LR
+    subgraph S["Stack: main() frame"]
+        v1["p1"]
+        v2["p2"]
+        v3["p3"]
+        vl["persons"]
+    end
+    subgraph H["Heap"]
+        A["Person 1"]
+        B["Person 2"]
+        C["Person 3"]
+        L["List object"]
+    end
+    v1 --> A
+    v2 --> B
+    v3 --> C
+    vl --> L
+    L --> A
+    L --> B
+    L --> C
+```
+
+#### After line 5
+
+```mermaid
+flowchart LR
+    subgraph S["Stack: main() frame"]
+        v1["p1 = null"]
+        v2["p2"]
+        v3["p3"]
+        vl["persons"]
+    end
+    subgraph H["Heap"]
+        A["Person 1"]
+        B["Person 2"]
+        C["Person 3"]
+        L["List object"]
+    end
+    v2 --> B
+    v3 --> C
+    vl --> L
+    L --> A
+    L --> B
+    L --> C
+```
+
+`p1` no longer points to Person 1, but the list still does. **Nothing is eligible.**
+
+#### After line 6
+
+```mermaid
+flowchart LR
+    subgraph S["Stack: main() frame"]
+        v1["p1 = null"]
+        v2["p2"]
+        v3["p3"]
+        vl["persons = null"]
+    end
+    subgraph H["Heap"]
+        A["Person 1"]
+        B["Person 2"]
+        C["Person 3"]
+        L["List object"]
+    end
+    v2 --> B
+    v3 --> C
+    L --> A
+    L --> B
+    L --> C
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class B,C live
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    class A,L dead
+```
+
+Now no root reaches the list, so the **list and Person 1** are garbage (red). Persons 2 and 3 are still held by `p2` and `p3`.
+
+### Marking
+
+Each object has a **mark**: 0 means not yet found, 1 means reachable. The collector starts at the roots and follows every reference. These figures show the state after line 5, with the list still in use.
+
+#### Before marking
+
+```mermaid
+flowchart LR
+    subgraph S["Stack: main() frame"]
+        v1["p1 = null"]
+        v2["p2"]
+        v3["p3"]
+        vl["persons"]
+    end
+    subgraph H["Heap"]
+        A["Person 1<br/>mark = 0"]
+        B["Person 2<br/>mark = 0"]
+        C["Person 3<br/>mark = 0"]
+        L["List object<br/>mark = 0"]
+    end
+    v2 --> B
+    v3 --> C
+    vl --> L
+    L --> A
+    L --> B
+    L --> C
+```
+
+##### Step one, direct references
+
+```mermaid
+flowchart LR
+    subgraph S["Stack: main() frame"]
+        v1["p1 = null"]
+        v2["p2"]
+        v3["p3"]
+        vl["persons"]
+    end
+    subgraph H["Heap"]
+        A["Person 1<br/>mark = 0"]
+        B["Person 2<br/>mark = 1"]
+        C["Person 3<br/>mark = 1"]
+        L["List object<br/>mark = 1"]
+    end
+    v2 --> B
+    v3 --> C
+    vl --> L
+    L --> A
+    L --> B
+    L --> C
+```
+
+Person 1 has no direct root reference, so it is not marked **yet**.
+
+#### After following every reference
+
+```mermaid
+flowchart LR
+    subgraph S["Stack: main() frame"]
+        v1["p1 = null"]
+        v2["p2"]
+        v3["p3"]
+        vl["persons"]
+    end
+    subgraph H["Heap"]
+        A["Person 1<br/>mark = 1"]
+        B["Person 2<br/>mark = 1"]
+        C["Person 3<br/>mark = 1"]
+        L["List object<br/>mark = 1"]
+    end
+    v2 --> B
+    v3 --> C
+    vl --> L
+    L --> A
+    L --> B
+    L --> C
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class A,B,C,L live
+```
+
+The list leads to Person 1, so all four objects survive.
+
+#### Stop-the-world
+
+If your program changed references while the GC was marking, a live object could be missed and deleted. The simple solution is to **pause all application threads**, called **stop-the-world**. Modern collectors do much of their marking while the application runs, and pause only for short steps.
+
+### Reference counting and islands of isolation
+
+Another idea is to count the references to each object and delete it when the count reaches 0. Java's collectors do **not** work this way, and this example shows why.
+
+```java
+import java.lang.ref.WeakReference;
+
+public class Island {
+    static class Nest {
+        private Nest nest;
+        void setNest(Nest nest) { this.nest = nest; }
+    }
+
+    public static void main(String[] args) {
+        Nest n1 = new Nest();   // 1
+        Nest n2 = new Nest();   // 2
+        n1.setNest(n2);         // 3
+        n2.setNest(n1);         // 4
+
+        WeakReference<Nest> watch = new WeakReference<>(n1);
+
+        n1 = null;              // 5
+        n2 = null;              // 6
+        System.gc();
+
+        System.out.println("island still alive = " + (watch.get() != null));
+    }
+}
+```
+
+```text
+island still alive = false
+```
+
+#### After line 4
+
+```mermaid
+flowchart LR
+    subgraph S["Stack: main() frame"]
+        n1["n1"]
+        n2["n2"]
+    end
+    subgraph H["Heap"]
+        X["Nest object 1<br/>count = 2"]
+        Y["Nest object 2<br/>count = 2"]
+    end
+    n1 --> X
+    n2 --> Y
+    X -->|nest| Y
+    Y -->|nest| X
+```
+
+Each object is referenced by a variable and by the other object.
+
+#### After line 6
+
+```mermaid
+flowchart LR
+    subgraph S["Stack: main() frame"]
+        n1["n1 = null"]
+        n2["n2 = null"]
+    end
+    subgraph H["Heap"]
+        X["Nest object 1<br/>count = 1"]
+        Y["Nest object 2<br/>count = 1"]
+    end
+    S ~~~ H
+    X -->|nest| Y
+    Y -->|nest| X
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    class X,Y dead
+```
+
+Both counts are still 1, so reference counting would keep them forever: a **memory leak**. Marking starts at the roots, never reaches this **island**, and frees it.
+
+### Sweeping
+
+In the figures below, **green** is live, **red** is garbage, **blue** is new and a dashed box is free space. The memory holds 12 units.
+
+#### Normal sweeping
+
+Remove the unmarked objects and leave everything else where it is.
+
+##### Before sweeping
+
+```mermaid
+flowchart TB
+    subgraph R["Memory"]
+        direction LR
+        R1["A<br/>1 unit"] ~~~ R2["B<br/>3 units"] ~~~ R3["C<br/>1 unit"] ~~~ R4["D<br/>2 units"] ~~~ R5["E<br/>3 units"] ~~~ R6["free<br/>2"]
+    end
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class R1,R3,R5 live
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    class R2,R4 dead
+    classDef free fill:none,stroke-dasharray:5
+    class R6 free
+```
+
+##### After sweeping
+
+```mermaid
+flowchart TB
+    subgraph R["Memory"]
+        direction LR
+        R1["A<br/>1 unit"] ~~~ R2["free<br/>3"] ~~~ R3["C<br/>1 unit"] ~~~ R4["free<br/>2"] ~~~ R5["E<br/>3 units"] ~~~ R6["free<br/>2"]
+    end
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class R1,R3,R5 live
+    classDef free fill:none,stroke-dasharray:5
+    class R2,R4,R6 free
+```
+
+It is fast, but the free space is now in pieces.
+
+#### Fragmentation
+
+##### Small objects fit in the gaps
+
+```mermaid
+flowchart TB
+    subgraph R["Memory"]
+        direction LR
+        R1["A<br/>1 unit"] ~~~ R2["F<br/>2 units"] ~~~ R3["free<br/>1"] ~~~ R4["C<br/>1 unit"] ~~~ R5["G<br/>2 units"] ~~~ R6["E<br/>3 units"] ~~~ R7["free<br/>2"]
+    end
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class R1,R4,R6 live
+    classDef new fill:#9cc3e6,stroke:#2f5d8a,color:#000
+    class R2,R5 new
+    classDef free fill:none,stroke-dasharray:5
+    class R3,R7 free
+```
+
+##### A large object arrives
+
+Starting again from Figure 4.10, we need 4 units for object H.
+
+```mermaid
+flowchart TB
+    subgraph R["Waiting to be allocated"]
+        direction LR
+        R1["H<br/>4 units"]
+    end
+    subgraph S["Memory: 7 units free"]
+        direction LR
+        S2["A<br/>1 unit"] ~~~ S3["free<br/>3"] ~~~ S4["C<br/>1 unit"] ~~~ S5["free<br/>2"] ~~~ S6["E<br/>3 units"] ~~~ S7["free<br/>2"]
+    end
+    R ~~~ S
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class S2,S4,S6 live
+    classDef new fill:#9cc3e6,stroke:#2f5d8a,color:#000
+    class R1 new
+    classDef free fill:none,stroke-dasharray:5
+    class S3,S5,S7 free
+```
+
+##### It does not fit
+
+```mermaid
+flowchart TB
+    subgraph R["Memory: the largest gap is only 3 units"]
+        direction LR
+        R1["A<br/>1 unit"] ~~~ R2["free 3<br/>too small"] ~~~ R3["C<br/>1 unit"] ~~~ R4["free 2<br/>too small"] ~~~ R5["E<br/>3 units"] ~~~ R6["free 2<br/>too small"]
+    end
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class R1,R3,R5 live
+    classDef free fill:none,stroke-dasharray:5
+    class R2,R4,R6 free
+```
+
+There are 7 free units, but not 4 **next to each other**. If the collector cannot fix this, the result is `OutOfMemoryError`.
+
+#### Sweeping with compacting
+
+Sweep, then slide the survivors together.
+
+```mermaid
+flowchart TB
+    subgraph R["Step 1: sweep"]
+        direction LR
+        R1["A<br/>1 unit"] ~~~ R2["free<br/>3"] ~~~ R3["C<br/>1 unit"] ~~~ R4["free<br/>2"] ~~~ R5["E<br/>3 units"] ~~~ R6["free<br/>2"]
+    end
+    subgraph S["Step 2: compact"]
+        direction LR
+        S7["A<br/>1 unit"] ~~~ S8["C<br/>1 unit"] ~~~ S9["E<br/>3 units"] ~~~ S10["free<br/>7"]
+    end
+    R ~~~ S
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class R1,R3,R5,S7,S8,S9 live
+    classDef free fill:none,stroke-dasharray:5
+    class R2,R4,R6,S10 free
+```
+
+One large free block remains. The cost is the time spent moving objects and updating the references to them.
+
+#### Sweeping with copying
+
+Use two regions. Copy the survivors to the empty one, then clear the first one completely.
+
+##### Before copying
+
+```mermaid
+flowchart TB
+    subgraph R["Region 1"]
+        direction LR
+        R1["A<br/>1 unit"] ~~~ R2["B<br/>3 units"] ~~~ R3["C<br/>1 unit"] ~~~ R4["D<br/>2 units"] ~~~ R5["E<br/>3 units"] ~~~ R6["free<br/>2"]
+    end
+    subgraph S["Region 2 (empty)"]
+        direction LR
+        S7["free<br/>12"]
+    end
+    R ~~~ S
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class R1,R3,R5 live
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    class R2,R4 dead
+    classDef free fill:none,stroke-dasharray:5
+    class R6,S7 free
+```
+
+##### After copying
+
+```mermaid
+flowchart TB
+    subgraph R["Region 1"]
+        direction LR
+        R1["A<br/>1 unit"] ~~~ R2["B<br/>3 units"] ~~~ R3["C<br/>1 unit"] ~~~ R4["D<br/>2 units"] ~~~ R5["E<br/>3 units"] ~~~ R6["free<br/>2"]
+    end
+    subgraph S["Region 2"]
+        direction LR
+        S7["A<br/>1 unit"] ~~~ S8["C<br/>1 unit"] ~~~ S9["E<br/>3 units"] ~~~ S10["free<br/>7"]
+    end
+    R ~~~ S
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class R1,R3,R5,S7,S8,S9 live
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    class R2,R4 dead
+    classDef free fill:none,stroke-dasharray:5
+    class R6,S10 free
+```
+
+##### Region 1 cleared
+
+```mermaid
+flowchart TB
+    subgraph R["Region 1 (now empty)"]
+        direction LR
+        R1["free<br/>12"]
+    end
+    subgraph S["Region 2"]
+        direction LR
+        S2["A<br/>1 unit"] ~~~ S3["C<br/>1 unit"] ~~~ S4["E<br/>3 units"] ~~~ S5["free<br/>7"]
+    end
+    R ~~~ S
+    classDef live fill:#b7e1a1,stroke:#4a7a32,color:#000
+    class S2,S3,S4 live
+    classDef free fill:none,stroke-dasharray:5
+    class R1,S5 free
+```
+
+| Method | Speed | Fragmentation | Extra memory |
+|---|---|---|---|
+| Normal sweep | Fast | Yes | No |
+| Compacting | Slowest | No | No |
+| Copying | Fast when few objects survive | No | Yes |
+
+### Generational GC
+
+Most objects die young, so it pays to collect the **young generation** often and the old generation rarely.
+
+An old object may still refer to a young one. The collector records these references in a **remembered set**, so it does not have to scan the whole old generation during a young collection.
+
+```mermaid
+flowchart LR
+    R["GC roots"] --> Y
+    RS["Remembered set"] --> Y
+    O["Old generation"] -.->|references recorded| RS
+    Y["Young generation<br/>collected often"]
+```
+
+### The garbage collectors
+
+**G1 is the default.** From JDK 27 it is chosen in all environments. Earlier versions could choose Serial on small machines. CMS, described in the book, was removed in Java 14.
+
+| Collector | How it works | Good for | Flag |
+|---|---|---|---|
+| **Serial** | One GC thread, stop-the-world | Small programs, one core | `-XX:+UseSerialGC` |
+| **Parallel** | Many GC threads, stop-the-world | Throughput, batch jobs | `-XX:+UseParallelGC` |
+| **G1** (default) | Heap split into regions; collects the most garbage first | General use | `-XX:+UseG1GC` |
+| **ZGC** | Almost all work runs with the program | Very short pauses, large heaps | `-XX:+UseZGC` |
+
+In the diagrams below, **red** means the application is **paused** and **green** means it **keeps running**.
+
+Think of cleaning a restaurant:
+
+- **Serial:** close the restaurant and let one cleaner work.
+- **Parallel:** close it and let a whole team work.
+- **G1:** clean the dirtiest tables first, a few at a time.
+- **ZGC:** move guests to clean tables without closing at all.
+
+#### Serial GC
+
+One thread does all the GC work while every application thread waits.
+
+```mermaid
+flowchart LR
+    A["App runs"] --> B["Pause:<br/>1 GC thread"] --> C["App runs"]
+    classDef run fill:#b7e1a1,stroke:#4a7a32,color:#000
+    classDef stop fill:#f4a6a6,stroke:#a33,color:#000
+    class A,C run
+    class B stop
+```
+
+- **Young generation:** copies survivors.
+- **Old generation:** mark, sweep and compact.
+- **Good:** very little memory and CPU overhead.
+- **Bad:** pauses grow as the live data grows.
+- **Use it for:** command-line tools, small containers, small heaps.
+- **From JDK 27:** you only get Serial if you ask for it.
+
+```bash
+java -XX:+UseSerialGC -jar app.jar
+```
+
+#### Parallel GC
+
+The same idea as Serial, but **several threads** share the work, so each pause is shorter.
+
+```mermaid
+flowchart LR
+    A["App runs"] --> T1["GC thread 1"] --> C["App runs"]
+    A --> T2["GC thread 2"] --> C
+    A --> T3["GC thread 3"] --> C
+    classDef run fill:#b7e1a1,stroke:#4a7a32,color:#000
+    classDef stop fill:#f4a6a6,stroke:#a33,color:#000
+    class A,C run
+    class T1,T2,T3 stop
+```
+
+- **Goal:** the highest **throughput**, which is the share of time spent on your program rather than on GC.
+- **Bad:** the whole application still stops, sometimes for long on a large heap.
+- **Use it for:** batch jobs and reports, where total run time matters more than any single pause.
+- **Default:** in Java 8 on server-class machines.
+
+| Flag | Meaning |
+|---|---|
+| `-XX:ParallelGCThreads=4` | Number of GC threads |
+| `-XX:MaxGCPauseMillis=500` | Pause time goal (not a guarantee) |
+| `-XX:GCTimeRatio=99` | Throughput goal: about 1% of time in GC (the default) |
+
+#### G1 GC (Garbage First)
+
+G1 is the **default collector**. It cuts the heap into many **equal-sized regions** (1 MB to 32 MB, chosen by the JVM). Each region plays one role at a time, and the role can change.
+
+```mermaid
+flowchart TB
+    subgraph H["G1 heap"]
+        direction TB
+        subgraph R1[" "]
+            direction LR
+            a["Eden"] ~~~ b["Old"] ~~~ c["Free"] ~~~ d["Survivor"]
+        end
+        subgraph R2[" "]
+            direction LR
+            e["Old"] ~~~ f["Eden"] ~~~ g["Humongous"] ~~~ h["Free"]
+        end
+        R1 ~~~ R2
+    end
+    classDef young fill:#ffe0a3,stroke:#8a6000,color:#000
+    classDef old fill:#cfe2f3,stroke:#2f5d8a,color:#000
+    classDef big fill:#d9c2f0,stroke:#5b3b82,color:#000
+    classDef free fill:none,stroke-dasharray:5
+    class a,d,f young
+    class b,e old
+    class g big
+    class c,h free
+```
+
+A **humongous** object is one at least half a region in size. It gets one or more regions of its own.
+
+**The G1 cycle:**
+
+```mermaid
+flowchart LR
+    Y["Young collections<br/>pause"] -->|old space filling| M["Concurrent marking<br/>app runs"]
+    M --> RC["Remark and cleanup<br/>short pauses"]
+    RC --> X["Mixed collections<br/>young + some old"]
+    X --> Y
+    classDef run fill:#b7e1a1,stroke:#4a7a32,color:#000
+    classDef stop fill:#f4a6a6,stroke:#a33,color:#000
+    class M run
+    class Y,RC,X stop
+```
+
+1. **Young collections** copy live objects out of Eden and survivor regions.
+2. When the heap is filling (by default around 45% occupancy, then adjusted automatically), G1 **marks concurrently**.
+3. Marking shows how much garbage each old region holds.
+4. **Mixed collections** then clean young regions plus the old regions with the most garbage.
+
+Copying live objects out of a region also **compacts** the heap. If G1 cannot free memory fast enough, it falls back to a slow **full GC**.
+
+| Flag | Meaning |
+|---|---|
+| `-XX:MaxGCPauseMillis=200` | Pause time goal (200 ms is the default) |
+| `-XX:G1HeapRegionSize=8m` | Region size |
+| `-XX:InitiatingHeapOccupancyPercent=45` | Starting point for concurrent marking |
+| `-XX:+UseStringDeduplication` | Let equal strings share their character data |
+
+A lower pause goal means G1 does less per pause, so it collects more often.
+
+#### ZGC (Z Garbage Collector)
+
+ZGC does marking **and moving** while the application runs. Its pauses are typically **under 1 ms** (the book says 10 ms) and do not grow with the heap size.
+
+From JDK 24, ZGC is **generational only**. It collects young objects often (**minor** collections) and the whole heap less often (**major** collections). The cycle below is applied to each generation.
+
+```mermaid
+flowchart TB
+    P1["Pause:<br/>mark start"] --> M["Concurrent<br/>mark"]
+    M --> P2["Pause:<br/>mark end"]
+    P2 --> S["Concurrent<br/>select regions"]
+    S --> P3["Pause:<br/>relocate start"]
+    P3 --> R["Concurrent<br/>relocate"]
+    classDef run fill:#b7e1a1,stroke:#4a7a32,color:#000
+    classDef stop fill:#f4a6a6,stroke:#a33,color:#000
+    class M,S,R run
+    class P1,P2,P3 stop
+```
+
+Young generation phases from a generational run on JDK 21, with a 64 MB heap (`Y:` means young):
+
+```text
+GC(0) Y: Pause Mark Start (Major) 0.013ms
+GC(0) Y: Concurrent Mark 2.424ms
+GC(0) Y: Pause Mark End 0.011ms
+GC(0) Y: Pause Relocate Start 0.010ms
+GC(0) Y: Concurrent Relocate 0.810ms
+```
+
+**How can it move objects while the program uses them?**
+
+- **Coloured references:** spare bits in each reference record its GC state.
+- **Load barrier:** a tiny check each time a reference is read from the heap. If the object has moved, the barrier gives the new address and fixes the reference.
+
+```mermaid
+flowchart LR
+    A["Read a reference"] --> B{{"Colour OK?"}}
+    B -->|Yes| C["Use it"]
+    B -->|No| D["Find the new address<br/>and fix the reference"]
+    D --> C
+```
+
+- **Good:** very short pauses, from small heaps up to many terabytes.
+- **Bad:** needs spare memory and CPU. If allocation outruns the collector, threads wait (**allocation stall**).
+- **Use it for:** services where response time matters.
+- **Needs:** a 64-bit JVM. Production-ready since Java 15.
+
+```bash
+java -XX:+UseZGC -Xmx4g -jar app.jar
+```
+
+**On JDK 21 and 22 only,** add `-XX:+ZGenerational` to get the generational mode.
+
+`-Xmx` matters most: give ZGC enough headroom. `-XX:SoftMaxHeapSize=4g` asks it to try to stay below that size.
+
+#### Shenandoah (not in the book)
+
+Another low-pause collector that also moves objects while the application runs. It is enabled with `-XX:+UseShenandoahGC`, although some JDK builds do not include it.
+
+#### CMS GC (removed, for history only)
+
+**Concurrent Mark Sweep** was built to shorten pauses in the **old generation** by doing most of the work while the application ran.
+
+```mermaid
+flowchart TB
+    A["1. Initial mark<br/>short pause"] --> B["2. Concurrent mark"]
+    B --> C["3. Concurrent preclean"]
+    C --> D["4. Remark<br/>short pause"]
+    D --> E["5. Concurrent sweep"]
+    classDef run fill:#b7e1a1,stroke:#4a7a32,color:#000
+    classDef stop fill:#f4a6a6,stroke:#a33,color:#000
+    class B,C,E run
+    class A,D stop
+```
+
+1. **Initial mark:** mark the objects directly reachable from the roots.
+2. **Concurrent mark:** follow references while the program runs.
+3. **Concurrent preclean:** recheck references that changed.
+4. **Remark:** pause to finish marking.
+5. **Concurrent sweep:** free the garbage.
+
+Its weaknesses:
+
+- It **did not compact**, so the old generation became fragmented.
+- It used CPU that the application could have used.
+- If the old generation filled up before CMS finished (**concurrent mode failure**), the JVM fell back to a long, full stop-the-world collection.
+
+It was deprecated in Java 9 and **removed in Java 14**. OpenJDK 21 will not start with its old flag:
+
+```text
+Unrecognized VM option 'UseConcMarkSweepGC'
+```
+
+Use G1 or ZGC instead.
+
+#### Which one should you use?
+
+```mermaid
+flowchart TB
+    S{{"Small heap or<br/>one core?"}} -->|Yes| SE["Try Serial"]
+    S -->|No| L{{"Are very short<br/>pauses essential?"}}
+    L -->|Yes| Z["Try ZGC"]
+    L -->|No| T{{"Is total run time<br/>all that matters?"}}
+    T -->|Yes| PA["Try Parallel"]
+    T -->|No| G["Stay with G1"]
+```
+
+This is only a starting point. **Measure with your own application** before you change collectors.
+
+### Watch the collectors work
+
+```java
+public class Churn {
+    static Object sink;
+
+    public static void main(String[] args) {
+        for (int i = 0; i < 20_000; i++) {
+            sink = new byte[100 * 1024]; // the previous array becomes garbage
+        }
+        System.out.println("done");
+    }
+}
+```
+
+```bash
+javac Churn.java
+java -Xms64m -Xmx64m -XX:+UseG1GC -Xlog:gc Churn
+```
+
+Change the flag to compare. My runs used JDK 21, so for ZGC I added `-XX:+ZGenerational` (not needed from JDK 23). One line from each of my runs (your numbers will differ):
+
+```text
+Serial:   Pause Young (Allocation Failure) 18M->1M(61M) 0.279ms
+Parallel: Pause Young (Allocation Failure) 17M->1M(61M) 0.332ms
+G1:       Pause Young (Normal) (G1 Evacuation Pause) 29M->1M(64M) 0.762ms
+ZGC:      Allocation Stall (main) 5.716ms
+```
+
+`29M->1M(64M)` means 29 MB used before, 1 MB after, 64 MB heap. An **allocation stall** means the program had to wait because ZGC could not free memory fast enough on this tiny heap. This short test is **not** a fair benchmark.
+
+### Monitoring GC
+
+Know your application before choosing a collector.
+
+| Metric | Meaning |
+|---|---|
+| Allocation rate | How fast objects are created |
+| Heap population | How many objects are live, and their size |
+| Mutation rate | How often references change |
+| Object lifetime | How long objects survive |
+| Mark, compaction and cycle time | Where the collector spends its time |
+
+With too little heap, the GC runs more often and uses more CPU.
+
+### Summary
+
+- Objects are eligible for GC when **no root can reach them**.
+- **Mark** finds live objects; **sweep** reclaims the rest.
+- Sweeping can be **normal**, **compacting** or **copying**.
+- **Generational** collectors focus on young objects.
+- **G1** is the default; **ZGC** is for very short pauses; **CMS** no longer exists.
+- Choose a collector by measuring **throughput**, **pause time** and **memory use**.
+
+## Zooming in on the Metaspace
+
+### What is the Metaspace?
+
+The **Metaspace** is an area of **native memory**, outside the heap, where the JVM keeps **class metadata**: its internal description of each loaded class.
+
+Think of a class as a **recipe** and objects as the **dishes** cooked from it. The dishes go on the heap. One copy of the recipe goes in the Metaspace.
+
+The metadata includes:
+
+- the structure of the class (fields and methods)
+- method bytecode
+- constants
+- annotations
+- data used for optimization
+
+```mermaid
+flowchart LR
+    subgraph N["Native memory"]
+        M["Metaspace<br/>class metadata"]
+    end
+    subgraph H["Heap"]
+        direction TB
+        A["Objects"] ~~~ C["Class objects and<br/>static variables"] ~~~ S["Interned strings"]
+    end
+    S2["Stacks<br/>local variables"] --> H
+    H -.-> M
+```
+
+#### PermGen and Metaspace
+
+| | PermGen (before Java 8) | Metaspace (Java 8 and later) |
+|---|---|---|
+| Location | Next to the heap | Native memory |
+| Class metadata | Yes | Yes |
+| Interned strings and static variables | In PermGen | On the heap |
+| Default size | Limited | No limit set |
+
+The book says PermGen held interned strings until Java 8. In HotSpot they had already moved to the heap in Java 7.
+
+### Class loading
+
+A class is loaded when the program first needs it, for example when you create the first object of it. A **class loader** finds the class file and puts the metadata in the Metaspace. The next object of the same class **reuses** it.
+
+```mermaid
+flowchart TB
+    A["new O()"] --> B{"Is O already loaded<br/>by this loader?"}
+    B -->|No| C["Loader reads O.class"]
+    C --> D["Metadata stored in Metaspace"]
+    D --> E["Object created on the heap"]
+    B -->|Yes| E
+```
+
+#### The built-in class loaders
+
+```mermaid
+flowchart TB
+    B["Bootstrap loader<br/>core classes such as String"] --> P["Platform loader<br/>other JDK modules"]
+    P --> A["Application loader<br/>your classes"]
+    A --> D["Dynamic loaders<br/>plugins, app servers, frameworks"]
+```
+
+An arrow means "is the parent of". A loader usually asks its parent first.
+
+```java
+import java.util.ArrayList;
+
+public class Loaders {
+    public static void main(String[] args) {
+        System.out.println("Loaders  -> " + Loaders.class.getClassLoader().getName());
+        System.out.println("Driver   -> " + java.sql.Driver.class.getClassLoader().getName());
+        System.out.println("String   -> " + String.class.getClassLoader());
+        System.out.println("ArrayList-> " + ArrayList.class.getClassLoader());
+    }
+}
+```
+
+```text
+Loaders  -> app
+Driver   -> platform
+String   -> null
+ArrayList-> null
+```
+
+`null` stands for the bootstrap loader.
+
+- Classes of the **built-in** loaders are never unloaded.
+- **Dynamic** loaders, and their classes, can be garbage collected.
+
+**Correction:** the book says the bootstrap loader loads the class loaders. Its job is wider: it loads the core Java classes. The book also leaves out the platform loader, added in Java 9.
+
+### When is metadata released?
+
+Metadata is freed only when its **class is unloaded**, and that happens only when its **class loader** is garbage collected. The loader can be collected only when nothing reachable refers to:
+
+1. the loader itself,
+2. any class it loaded (the `Class` object), and
+3. any object of those classes.
+
+**Correction:** the book mentions only the third condition.
+
+### The book's example, step by step
+
+One dynamic loader loads two classes, `O` and `P`. We create two `O` objects and one `P` object. In the figures, the dotted arrows show which metadata the loader owns.
+
+#### Metaspace allocation
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        direction LR
+        r1["O ref 1"]
+        r2["O ref 2"]
+        r3["P ref"]
+    end
+    subgraph H["Heap"]
+        direction TB
+        subgraph ED["Young: Eden"]
+            direction LR
+            O1["O object 1"]
+            O2["O object 2"]
+            P1["P object"]
+            CL["Class loader"]
+        end
+        subgraph SV["Young: Survivor"]
+            direction LR
+            SV0["empty"]:::empty
+        end
+        subgraph OLD["Old generation"]
+            direction LR
+            OLD0["empty"]:::empty
+        end
+        ED ~~~ SV ~~~ OLD
+    end
+    subgraph M["Metaspace (native memory)"]
+        direction LR
+        MO["Metadata O"]
+        MP["Metadata P"]
+    end
+    r1 --> O1
+    r2 --> O2
+    r3 --> P1
+    CL -.-> MO
+    CL -.-> MP
+    classDef o fill:#cfe2f3,stroke:#2f5d8a,color:#000
+    classDef p fill:#ffe566,stroke:#8a7000,color:#000
+    classDef cl fill:#4a86c8,stroke:#1d3f66,color:#fff
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    classDef empty fill:none,stroke-dasharray:5
+    class O1,O2,MO o
+    class P1,MP p
+    class CL cl
+```
+
+The second `O` object adds **nothing** to the Metaspace.
+
+#### Both O references out of scope
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        direction LR
+        r3["P ref"]
+    end
+    subgraph H["Heap"]
+        direction TB
+        subgraph ED["Young: Eden"]
+            direction LR
+            O1["O object 1"]
+            O2["O object 2"]
+            P1["P object"]
+            CL["Class loader"]
+        end
+        subgraph SV["Young: Survivor"]
+            direction LR
+            SV0["empty"]:::empty
+        end
+        subgraph OLD["Old generation"]
+            direction LR
+            OLD0["empty"]:::empty
+        end
+        ED ~~~ SV ~~~ OLD
+    end
+    subgraph M["Metaspace (native memory)"]
+        direction LR
+        MO["Metadata O"]
+        MP["Metadata P"]
+    end
+    r3 --> P1
+    CL -.-> MO
+    CL -.-> MP
+    classDef o fill:#cfe2f3,stroke:#2f5d8a,color:#000
+    classDef p fill:#ffe566,stroke:#8a7000,color:#000
+    classDef cl fill:#4a86c8,stroke:#1d3f66,color:#fff
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    classDef empty fill:none,stroke-dasharray:5
+    class MO o
+    class P1,MP p
+    class CL cl
+    class O1,O2 dead
+```
+
+The `O` objects are garbage (red), but the GC has not run yet.
+
+#### After garbage collection, run 1
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        direction LR
+        r3["P ref"]
+    end
+    subgraph H["Heap"]
+        direction TB
+        subgraph ED["Young: Eden"]
+            direction LR
+            ED0["empty"]:::empty
+        end
+        subgraph SV["Young: Survivor"]
+            direction LR
+            P1["P object"]
+            CL["Class loader"]
+        end
+        subgraph OLD["Old generation"]
+            direction LR
+            OLD0["empty"]:::empty
+        end
+        ED ~~~ SV ~~~ OLD
+    end
+    subgraph M["Metaspace (native memory)"]
+        direction LR
+        MO["Metadata O"]
+        MP["Metadata P"]
+    end
+    r3 --> P1
+    CL -.-> MO
+    CL -.-> MP
+    classDef o fill:#cfe2f3,stroke:#2f5d8a,color:#000
+    classDef p fill:#ffe566,stroke:#8a7000,color:#000
+    classDef cl fill:#4a86c8,stroke:#1d3f66,color:#fff
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    classDef empty fill:none,stroke-dasharray:5
+    class MO o
+    class P1,MP p
+    class CL cl
+```
+
+The `O` objects are gone. The `P` object and the loader survived and moved to a survivor space.
+
+**Metadata O stays**, because its loader is still alive.
+
+#### After garbage collection, run 2
+
+```mermaid
+flowchart LR
+    subgraph S["Stack"]
+        direction LR
+        S0["empty"]:::empty
+    end
+    subgraph H["Heap"]
+        direction TB
+        subgraph ED["Young: Eden"]
+            direction LR
+            ED0["empty"]:::empty
+        end
+        subgraph SV["Young: Survivor"]
+            direction LR
+            SV0["empty"]:::empty
+        end
+        subgraph OLD["Old generation"]
+            direction LR
+            OLD0["empty"]:::empty
+        end
+        ED ~~~ SV ~~~ OLD
+    end
+    subgraph M["Metaspace (native memory)"]
+        direction LR
+        M0["empty"]:::empty
+    end
+    S ~~~ H ~~~ M
+    classDef o fill:#cfe2f3,stroke:#2f5d8a,color:#000
+    classDef p fill:#ffe566,stroke:#8a7000,color:#000
+    classDef cl fill:#4a86c8,stroke:#1d3f66,color:#fff
+    classDef dead fill:#f4a6a6,stroke:#a33,color:#000
+    classDef empty fill:none,stroke-dasharray:5
+```
+
+The `P` reference is gone, so the `P` object, then the loader, then **both** sets of metadata can be freed. This assumes your code no longer holds the loader or its classes.
+
+### Try it: watch a class being unloaded
+
+Folder layout:
+
+```text
+demo/
+├── Unload.java
+└── plugins/
+    ├── O.java
+    └── P.java
+```
+
+`O` and `P` are empty classes (`public class O { }`). They are kept in `plugins` so that the application loader cannot see them.
+
+```java
+import java.lang.management.ManagementFactory;
+import java.lang.ref.WeakReference;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Path;
+
+public class Unload {
+    static void report(String step, WeakReference<?> loader) {
+        System.gc(); // a request, not a guarantee
+        System.out.println(step + ": loader alive = " + (loader.get() != null)
+                + ", classes unloaded = "
+                + ManagementFactory.getClassLoadingMXBean().getUnloadedClassCount());
+    }
+
+    public static void main(String[] args) throws Exception {
+        URL[] path = { Path.of("plugins").toUri().toURL() };
+        URLClassLoader loader = new URLClassLoader(path);   // our dynamic loader
+        WeakReference<ClassLoader> watch = new WeakReference<>(loader);
+
+        Object o1 = loader.loadClass("O").getConstructor().newInstance();
+        Object o2 = loader.loadClass("O").getConstructor().newInstance();
+        Object p  = loader.loadClass("P").getConstructor().newInstance();
+        System.out.println("same metadata for both O objects: " + (o1.getClass() == o2.getClass()));
+
+        o1 = null;
+        o2 = null;
+        report("O references gone", watch);
+
+        p = null;
+        report("P reference gone ", watch);
+
+        loader.close();
+        loader = null;
+        report("loader ref gone  ", watch);
+    }
+}
+```
+
+```bash
+javac -d plugins plugins/*.java
+javac Unload.java
+java Unload
+```
+
+Output on OpenJDK 21:
+
+```text
+same metadata for both O objects: true
+O references gone: loader alive = true, classes unloaded = 0
+P reference gone : loader alive = true, classes unloaded = 0
+loader ref gone  : loader alive = false, classes unloaded = 2
+```
+
+The third line matters: all objects are gone, but the variable `loader` still refers to the loader, so nothing is unloaded.
+
+### When does the Metaspace trigger GC?
+
+```mermaid
+flowchart TB
+    A["New class needs space"] --> B{"Above the<br/>high-water mark?"}
+    B -->|No| C["Allocate"]
+    B -->|Yes| D["Run GC to unload classes"]
+    D --> E["Raise or lower the mark"]
+    E --> F{"Enough space within<br/>MaxMetaspaceSize?"}
+    F -->|Yes| C
+    F -->|No| G["OutOfMemoryError: Metaspace"]
+```
+
+This is a simplified view. The order matters: the JVM tries GC **first** and throws the error only if that does not free enough. The book describes it the other way round.
+
+#### The high-water mark
+
+It is the level of Metaspace use that starts a GC. After the GC, the JVM adjusts it:
+
+| Free space after GC | Effect | Why |
+|---|---|---|
+| Less than `MinMetaspaceFreeRatio` | Mark raised | Avoid another GC too soon |
+| More than `MaxMetaspaceFreeRatio` | Mark lowered | Collect sooner next time |
+
+### Metaspace flags
+
+| Flag | Meaning | Default on my JDK 21 |
+|---|---|---|
+| `-XX:MetaspaceSize` | **First high-water mark**, not the starting size | about 21 MB |
+| `-XX:MaxMetaspaceSize` | Upper limit | unlimited |
+| `-XX:MinMetaspaceFreeRatio` | Raise the mark below this % free | 40 |
+| `-XX:MaxMetaspaceFreeRatio` | Lower the mark above this % free | 70 |
+| `-XX:CompressedClassSpaceSize` | Limit for the compressed class space, a part of the Metaspace | 1 GB |
+
+Defaults can differ by platform. "Unlimited" still means limited by the memory of the machine, so consider setting a maximum in containers.
+
+### Try it: a class loader leak
+
+```java
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+public class Fill {
+    public static void main(String[] args) throws Exception {
+        boolean keep = args.length > 0 && args[0].equals("keep");
+        URL[] path = { Path.of("plugins").toUri().toURL() };
+        List<Class<?>> kept = new ArrayList<>();
+        int count = 0;
+        try {
+            while (count < 50_000) {
+                // a new loader means a new copy of O's metadata
+                URLClassLoader loader = new URLClassLoader(path);
+                Class<?> type = loader.loadClass("O");
+                if (keep) {
+                    kept.add(type); // keeps the class, so also its loader
+                }
+                loader.close();
+                count++;
+            }
+            System.out.println("Loaded " + count + " times without error");
+        } catch (OutOfMemoryError e) {
+            kept.clear();
+            System.out.println("OutOfMemoryError: " + e.getMessage() + " after " + count);
+        }
+    }
+}
+```
+
+```bash
+javac Fill.java
+java -XX:MaxMetaspaceSize=32m Fill        # loaders are released
+java -XX:MaxMetaspaceSize=32m Fill keep   # loaders are kept
+```
+
+```text
+Loaded 50000 times without error
+OutOfMemoryError: Metaspace after 5342
+```
+
+The only difference is whether the program keeps a reference. This is how repeated redeployment in an application server can fill the Metaspace.
+
+Add `-Xlog:gc` to see the collections that the Metaspace triggers:
+
+```text
+Pause Young (Concurrent Start) (Metadata GC Threshold) 16M->13M(98M) 7.943ms
+```
+
+### Monitoring the Metaspace
+
+From inside the program:
+
+```java
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryPoolMXBean;
+
+public class Pools {
+    public static void main(String[] args) {
+        for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
+            String name = pool.getName();
+            if (name.contains("Metaspace") || name.contains("Class Space")) {
+                System.out.println(name + ": " + pool.getUsage().getUsed() / 1024 + " KB used");
+            }
+        }
+    }
+}
+```
+
+```text
+Metaspace: 592 KB used
+Compressed Class Space: 65 KB used
+```
+
+From outside, replace `<pid>` with the process ID shown by `jps`:
+
+```bash
+jcmd <pid> VM.metaspace           # detailed Metaspace report
+jcmd <pid> VM.classloader_stats   # memory per class loader
+jstat -gc <pid> 1000              # MC = committed, MU = used (KB)
+java -Xlog:class+unload Unload    # log each unloaded class
+```
+
+Since Java 16, the JVM also returns unused Metaspace memory to the operating system more promptly.
+
+### Summary
+
+- The **Metaspace** holds class metadata in native memory.
+- Metadata is loaded **once per class per loader**.
+- It is freed only when the **class loader** can be collected.
+- Crossing the **high-water mark** triggers a GC.
+- Metadata that keeps growing usually means a **class loader leak**.
