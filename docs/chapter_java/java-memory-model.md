@@ -1223,7 +1223,7 @@ public class Eligibility {
 }
 ```
 
-Output on OpenJDK 21:
+Output:
 
 ```text
 after line 5: first Person alive = true
@@ -2280,7 +2280,7 @@ javac Unload.java
 java Unload
 ```
 
-Output on OpenJDK 21:
+Output:
 
 ```text
 same metadata for both O objects: true
@@ -2966,7 +2966,7 @@ public class Allocation {
 }
 ```
 
-Memory allocated in one run on OpenJDK 21:
+Memory allocated:
 
 ```text
 String +=      : 185677 KB
