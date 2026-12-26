@@ -11,6 +11,14 @@ kernelspec:
 
 # Java Memory Model
 
+These notes answer five questions, in order:
+
+1. What are the parts of Java memory?
+2. Where do variables and objects live?
+3. How is the heap organised?
+4. How is memory freed?
+5. Where does class information go?
+
 ## The Different Parts of Java Memory
 
 ### Why it matters
@@ -97,12 +105,35 @@ Here `main()` called `process()`, which called `calculate()`.
 #### One stack per thread
 
 ```mermaid
-flowchart LR
-    subgraph Metaspace
-        C["Class: Person"]
-        F["Fields: name, hobby"]
-        M["Methods: setName(), setHobby()"]
+block-beta
+    columns 3
+
+    block:T1
+        columns 1
+        h1["Stack area for thread 1"]
+        space
+        y["Frame for method y"]
+        x["Frame for method x"]
     end
+
+    block:T2
+        columns 1
+        h2["Stack area for thread 2"]
+        c["Frame for method c"]
+        b["Frame for method b"]
+        a["Frame for method a"]
+    end
+
+    block:T3
+        columns 1
+        h3["Stack area for thread 3"]
+        space
+        space
+        k["Frame for method k"]
+    end
+
+    classDef title fill:none,stroke:none,font-weight:bold
+    class h1,h2,h3 title
 ```
 
 The current methods are `y`, `c` and `k`. Threads cannot see each other's local variables:
@@ -165,41 +196,23 @@ Stack overflow after many calls: true
 
 ```mermaid
 flowchart LR
-    F["Stack frame"] --> L["Local variable array<br/>this, parameters, locals"]
-    F --> O["Operand stack<br/>workspace for calculations"]
-    F --> D["Frame data<br/>constant pool link, return, exceptions"]
-```
-
-```mermaid
-block-beta
-    columns 3
-
-    block:T1
-        columns 1
-        h1["Stack area for thread 1"]
-        space
-        y["Frame for method y"]
-        x["Frame for method x"]
+    subgraph F["Stack frame"]
+        direction LR
+        subgraph LEFT[" "]
+            direction TB
+            subgraph L["Local variable array"]
+                direction LR
+                v0["value"] ~~~ v1["value"] ~~~ v2["value"] ~~~ v3["value"] ~~~ v4["value"]
+            end
+            L ~~~ D["Frame data"]
+        end
+        subgraph O["Operand stack"]
+            direction TB
+            o1["value"] ~~~ o2["value"] ~~~ o3["value"]
+        end
+        LEFT ~~~ O
     end
-
-    block:T2
-        columns 1
-        h2["Stack area for thread 2"]
-        c["Frame for method c"]
-        b["Frame for method b"]
-        a["Frame for method a"]
-    end
-
-    block:T3
-        columns 1
-        h3["Stack area for thread 3"]
-        space
-        space
-        k["Frame for method k"]
-    end
-
-    classDef title fill:none,stroke:none,font-weight:bold
-    class h1,h2,h3 title
+    style LEFT fill:none,stroke:none
 ```
 
 #### Local variable array
@@ -273,23 +286,7 @@ maaike likes reading
 
 `p` and `same` point to **one object**, so a change through `same` is visible through `p`.
 
-```mermaid
-flowchart LR
-    subgraph S["Stack area for thread 1"]
-        subgraph F["Frame for method main"]
-            x["int x = 5"]
-            p["Person p = reference"]
-        end
-    end
-    subgraph H["Heap area"]
-        o["Person object<br/>String name = #quot;maaike#quot;<br/>String hobby = #quot;coding#quot;"]
-    end
-    p --> o
-```
-
-*Stack and heap after `setHobby("coding")`, before `same` is created*
-
-`name` and `hobby` are references too. Each points to a separate `String` object:
+`name` and `hobby` are references too. Each points to a separate `String` object. This is the picture after `setHobby("coding")`, before `same` is created:
 
 ```mermaid
 flowchart LR
@@ -315,23 +312,11 @@ The **method area** is the specification's name. **Metaspace** is HotSpot's impl
 
 ```mermaid
 flowchart LR
-    subgraph F["Stack frame"]
-        direction LR
-        subgraph LEFT[" "]
-            direction TB
-            subgraph L["Local variable array"]
-                direction LR
-                v0["value"] ~~~ v1["value"] ~~~ v2["value"] ~~~ v3["value"] ~~~ v4["value"]
-            end
-            L ~~~ D["Frame data"]
-        end
-        subgraph O["Operand stack"]
-            direction TB
-            o1["value"] ~~~ o2["value"] ~~~ o3["value"]
-        end
-        LEFT ~~~ O
+    subgraph Metaspace
+        C["Class: Person"]
+        F["Fields: name, hobby"]
+        M["Methods: setName(), setHobby()"]
     end
-    style LEFT fill:none,stroke:none
 ```
 
 - Stores class metadata: structure, method bytecode, constant pool and annotations.
@@ -510,10 +495,10 @@ Step by step:
 3. The object's `name` points to `"Joe Bloggs"` in the **String Pool**, where string literals are shared.
 4. `toString()` builds a new string, referenced by `decoratedName`.
 
-**Two corrections to the book's figure:**
+**Two things to keep in mind:**
 
-- A string joined at runtime is an **ordinary heap object**, not a String Pool entry. It is shown outside the pool here.
-- With `println(joeBloggs.toString())`, `toString()` finishes **before** `println()` starts, so their frames are not stacked together. They would be with `println(joeBloggs)`, where `println()` calls `toString()` itself.
+- A string joined at runtime is an **ordinary heap object**, not a String Pool entry.
+- In `println(joeBloggs.toString())`, `toString()` finishes **before** `println()` starts. The figure shows both frames only to list the methods used.
 
 ### Call-by-value
 
@@ -643,7 +628,7 @@ flowchart LR
 
 The frame for `change()` is gone, along with its copies. The change to the object stays.
 
-**Correction:** the book says `"John"` can now be garbage collected. As a literal, it normally stays in the pool while its class remains loaded.
+`"John"` is a literal, so it normally stays in the String Pool even though nothing in this code uses it now.
 
 ### Escaping references
 
@@ -789,7 +774,7 @@ Objects 3 and 5 become garbage.
 
 ### Going further: collections
 
-*Not in the figures, but a common interview follow-up.* Lists are mutable too. `List.copyOf` takes a copy that cannot be modified.
+Lists are mutable too. `List.copyOf` takes a copy that cannot be modified.
 
 ```java
 import java.util.ArrayList;
@@ -835,7 +820,7 @@ The copy is **shallow**: if the elements themselves are mutable, they are still 
 - An immutable type such as `String` is safe to share.
 - Copy mutable objects on the way in and on the way out.
 
-## Detail about the Heap Space
+## Zooming In on the Heap Space
 
 ### The big idea
 
@@ -909,9 +894,13 @@ true
 - The two survivor spaces are the same size.
 - One is always kept empty, ready to receive survivors.
 
+#### The layout in G1
+
+**G1**, the default collector, splits the heap into many small regions. Each region acts as eden, survivor or old. The three generations still exist, but not as solid blocks.
+
 ### The minor GC algorithm
 
-A minor GC runs when eden has no room for a new object. In my own words:
+A minor GC runs when eden has no room for a new object:
 
 ```text
 target = the empty survivor space
@@ -932,7 +921,9 @@ allocate the new object in eden
 swap target and source for next time
 ```
 
-**Why copy?** Only live objects are touched. Clearing the rest costs almost nothing, and the survivors end up packed together with no gaps.
+**Why copy?** Only live objects are copied. Clearing the rest costs almost nothing, and the survivors end up packed together with no gaps.
+
+**Early promotion:** if the target survivor space fills up, objects move to the old generation before reaching the threshold age.
 
 ### Minor GC with S0 as the target
 
@@ -947,7 +938,7 @@ swap target and source for next time
 The next run swaps the roles.
 
 ```{figure} image/java-memory-model/minor_gc_with_s1_as_the_target.svg
-:alt: Minor GC with S0 as the target
+:alt: Minor GC with S1 as the target
 :width: 600px
 :align: center
 ```
@@ -1140,7 +1131,7 @@ javac MinorGc.java
 java -Xms20m -Xmx20m -Xmn10m -XX:+UseSerialGC -Xlog:gc,gc+heap=debug,gc+age=trace MinorGc
 ```
 
-Lines picked from my run (timestamps removed, and your numbers will differ):
+Some lines of the output (timestamps removed; your numbers will differ):
 
 ```text
 GC(0) DefNew: 8130K(9216K)->281K(9216K) Eden: 8130K(8192K)->0K(8192K) From: 0K(1024K)->281K(1024K)
@@ -1162,18 +1153,10 @@ GC(1) - age   2:     288056 bytes,     288056 total
 | `-XX:NewSize`, `-XX:MaxNewSize` | Initial and maximum young size | Set by the JVM |
 | `-XX:NewRatio=3` | Old to young is 3:1, so young is 25% of the heap | 2 |
 | `-XX:SurvivorRatio=6` | Eden is 6 times one survivor, so each survivor is 1/8 of young | 8 |
-| `-XX:MaxTenuringThreshold` | Highest age before promotion (0 to 16) | 15 |
-| `-XX:PretenureSizeThreshold` | Larger objects go straight to old | 0 (off) |
+| `-XX:MaxTenuringThreshold` | Age at which objects are promoted, 0 to 16 (16 means never by age) | 15 |
+| `-XX:PretenureSizeThreshold` | Larger objects go straight to old (serial collector, not G1) | 0 (off) |
 
-The book suggests keeping the young generation at 25% to 33% of the heap. Treat that as a starting point and measure your own application.
-
-### What to know beyond the book
-
-- **G1 is usually the default** since Java 9. It splits the heap into many small regions, each acting as eden, survivor or old. The generations still exist, but not as three solid blocks.
-- **Promotion can happen early.** If a survivor space fills up, objects move to the old generation before reaching the maximum age.
-- **`MaxTenuringThreshold=16`** means "never promote by age". OpenJDK 21 rejects anything higher, although the book speaks of any value above 15.
-- **`PretenureSiz eThreshold`** works with the serial collector, not with G1.
-- **Eden gaps:** the book mentions fragmentation in eden. HotSpot's copying collectors empty eden and allocate in order, so this is not normally the trigger.
+A common starting point is a young generation of 25% to 33% of the heap. Measure your own application before changing it.
 
 ### Summary
 
@@ -1238,7 +1221,7 @@ public class Eligibility {
 }
 ```
 
-Output from my run on OpenJDK 21:
+Output on OpenJDK 21:
 
 ```text
 after line 5: first Person alive = true
@@ -1354,7 +1337,7 @@ flowchart LR
     L --> C
 ```
 
-##### Step one, direct references
+#### Step one, direct references
 
 ```mermaid
 flowchart LR
@@ -1547,7 +1530,7 @@ flowchart TB
 
 ##### A large object arrives
 
-Starting again from Figure 4.10, we need 4 units for object H.
+Starting again from the "After sweeping" picture, we need 4 units for object H.
 
 ```mermaid
 flowchart TB
@@ -1694,7 +1677,7 @@ flowchart LR
 
 ### The garbage collectors
 
-**G1 is the default.** From JDK 27 it is chosen in all environments. Earlier versions could choose Serial on small machines. CMS, described in the book, was removed in Java 14.
+**G1 is the default.** From JDK 27 it is chosen in all environments. Earlier versions could choose Serial on small machines.
 
 | Collector | How it works | Good for | Flag |
 |---|---|---|---|
@@ -1824,7 +1807,7 @@ A lower pause goal means G1 does less per pause, so it collects more often.
 
 #### ZGC (Z Garbage Collector)
 
-ZGC does marking **and moving** while the application runs. Its pauses are typically **under 1 ms** (the book says 10 ms) and do not grow with the heap size.
+ZGC does marking **and moving** while the application runs. Its pauses are typically **under 1 ms** and do not grow with the heap size.
 
 From JDK 24, ZGC is **generational only**. It collects young objects often (**minor** collections) and the whole heap less often (**major** collections). The cycle below is applied to each generation.
 
@@ -1877,45 +1860,13 @@ java -XX:+UseZGC -Xmx4g -jar app.jar
 
 `-Xmx` matters most: give ZGC enough headroom. `-XX:SoftMaxHeapSize=4g` asks it to try to stay below that size.
 
-#### Shenandoah (not in the book)
+#### Shenandoah
 
 Another low-pause collector that also moves objects while the application runs. It is enabled with `-XX:+UseShenandoahGC`, although some JDK builds do not include it.
 
-#### CMS GC (removed, for history only)
+#### CMS (removed)
 
-**Concurrent Mark Sweep** was built to shorten pauses in the **old generation** by doing most of the work while the application ran.
-
-```mermaid
-flowchart TB
-    A["1. Initial mark<br/>short pause"] --> B["2. Concurrent mark"]
-    B --> C["3. Concurrent preclean"]
-    C --> D["4. Remark<br/>short pause"]
-    D --> E["5. Concurrent sweep"]
-    classDef run fill:#b7e1a1,stroke:#4a7a32,color:#000
-    classDef stop fill:#f4a6a6,stroke:#a33,color:#000
-    class B,C,E run
-    class A,D stop
-```
-
-1. **Initial mark:** mark the objects directly reachable from the roots.
-2. **Concurrent mark:** follow references while the program runs.
-3. **Concurrent preclean:** recheck references that changed.
-4. **Remark:** pause to finish marking.
-5. **Concurrent sweep:** free the garbage.
-
-Its weaknesses:
-
-- It **did not compact**, so the old generation became fragmented.
-- It used CPU that the application could have used.
-- If the old generation filled up before CMS finished (**concurrent mode failure**), the JVM fell back to a long, full stop-the-world collection.
-
-It was deprecated in Java 9 and **removed in Java 14**. OpenJDK 21 will not start with its old flag:
-
-```text
-Unrecognized VM option 'UseConcMarkSweepGC'
-```
-
-Use G1 or ZGC instead.
+You may still see **Concurrent Mark Sweep** in older material. It cleaned the old generation mostly while the application ran, but did not compact, so memory became fragmented. It was **removed in Java 14**. Use G1 or ZGC instead.
 
 #### Which one should you use?
 
@@ -1951,7 +1902,7 @@ javac Churn.java
 java -Xms64m -Xmx64m -XX:+UseG1GC -Xlog:gc Churn
 ```
 
-Change the flag to compare. My runs used JDK 21, so for ZGC I added `-XX:+ZGenerational` (not needed from JDK 23). One line from each of my runs (your numbers will differ):
+Change the flag to compare. On JDK 21, add `-XX:+ZGenerational` for ZGC. One line from each collector (your numbers will differ):
 
 ```text
 Serial:   Pause Young (Allocation Failure) 18M->1M(61M) 0.279ms
@@ -1982,7 +1933,7 @@ With too little heap, the GC runs more often and uses more CPU.
 - **Mark** finds live objects; **sweep** reclaims the rest.
 - Sweeping can be **normal**, **compacting** or **copying**.
 - **Generational** collectors focus on young objects.
-- **G1** is the default; **ZGC** is for very short pauses; **CMS** no longer exists.
+- **G1** is the default; **ZGC** is for very short pauses.
 - Choose a collector by measuring **throughput**, **pause time** and **memory use**.
 
 ## Zooming in on the Metaspace
@@ -2020,10 +1971,8 @@ flowchart LR
 |---|---|---|
 | Location | Next to the heap | Native memory |
 | Class metadata | Yes | Yes |
-| Interned strings and static variables | In PermGen | On the heap |
+| Interned strings and static variables | In PermGen until Java 6, on the heap in Java 7 | On the heap |
 | Default size | Limited | No limit set |
-
-The book says PermGen held interned strings until Java 8. In HotSpot they had already moved to the heap in Java 7.
 
 ### Class loading
 
@@ -2074,8 +2023,6 @@ ArrayList-> null
 - Classes of the **built-in** loaders are never unloaded.
 - **Dynamic** loaders, and their classes, can be garbage collected.
 
-**Correction:** the book says the bootstrap loader loads the class loaders. Its job is wider: it loads the core Java classes. The book also leaves out the platform loader, added in Java 9.
-
 ### When is metadata released?
 
 Metadata is freed only when its **class is unloaded**, and that happens only when its **class loader** is garbage collected. The loader can be collected only when nothing reachable refers to:
@@ -2084,9 +2031,7 @@ Metadata is freed only when its **class is unloaded**, and that happens only whe
 2. any class it loaded (the `Class` object), and
 3. any object of those classes.
 
-**Correction:** the book mentions only the third condition.
-
-### The book's example, step by step
+### Example, step by step
 
 One dynamic loader loads two classes, `O` and `P`. We create two `O` objects and one `P` object. In the figures, the dotted arrows show which metadata the loader owns.
 
@@ -2357,7 +2302,7 @@ flowchart TB
     F -->|No| G["OutOfMemoryError: Metaspace"]
 ```
 
-This is a simplified view. The order matters: the JVM tries GC **first** and throws the error only if that does not free enough. The book describes it the other way round.
+This is a simplified view. The order matters: the JVM tries GC **first** and throws the error only if that does not free enough.
 
 #### The high-water mark
 
@@ -2370,7 +2315,7 @@ It is the level of Metaspace use that starts a GC. After the GC, the JVM adjusts
 
 ### Metaspace flags
 
-| Flag | Meaning | Default on my JDK 21 |
+| Flag | Meaning | Default on JDK 21 |
 |---|---|---|
 | `-XX:MetaspaceSize` | **First high-water mark**, not the starting size | about 21 MB |
 | `-XX:MaxMetaspaceSize` | Upper limit | unlimited |
