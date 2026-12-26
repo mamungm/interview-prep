@@ -11,13 +11,15 @@ kernelspec:
 
 # Java Memory Model
 
-These notes answer five questions, in order:
+These notes answer seven questions, in order:
 
 1. What are the parts of Java memory?
 2. Where do variables and objects live?
 3. How is the heap organised?
 4. How is memory freed?
 5. Where does class information go?
+6. How do you configure and monitor the JVM?
+7. How do you find and avoid memory leaks?
 
 ## The Different Parts of Java Memory
 
@@ -2422,3 +2424,565 @@ Since Java 16, the JVM also returns unused Metaspace memory to the operating sys
 - It is freed only when the **class loader** can be collected.
 - Crossing the **high-water mark** triggers a GC.
 - Metadata that keeps growing usually means a **class loader leak**.
+
+## Configuring and Monitoring the JVM
+
+**Tuning** means changing JVM settings to make an application run better. It is done in small, measured steps.
+
+### Tune last
+
+Fix these first, in this order:
+
+```mermaid
+flowchart LR
+    A["1. Fix the code"] --> B["2. Check the hardware"] --> C["3. Tune the JVM"]
+```
+
+No JVM setting can rescue this loop, because `i` never changes:
+
+```java
+List<Integer> list = new ArrayList<>();
+int i = 0;
+while (i < 100) {
+    list.add((int) Math.ceil(Math.random() * 1000));   // i++ is missing
+}
+```
+
+### The tuning loop
+
+Change **one thing at a time**, so you know what made the difference.
+
+```mermaid
+flowchart TB
+    A["Measure"] --> B["Change one setting"]
+    B --> C["Measure again"]
+    C --> D{"Better?"}
+    D -->|Yes| E["Keep it"]
+    D -->|No| F["Undo it"]
+    E --> A
+    F --> A
+```
+
+### What to measure
+
+| Metric | Question it answers | Example |
+|---|---|---|
+| **Memory use** | How much does the application need when it is healthy? | 300 MB after GC |
+| **Latency** | How long does one request take? | 40 ms per HTTP request |
+| **Throughput** | How much work is done in a given time? | 2,000 requests per second |
+
+- Leave free room above the normal memory use, but not so much that other programs on the machine suffer.
+- A slow response is not always a memory problem. Check the network and other services too.
+- Higher throughput often needs more memory, and can make pauses longer.
+
+### The tools
+
+| Tool | Use it to | Comes with the JDK |
+|---|---|---|
+| `jps` | List Java processes and their IDs | Yes |
+| `jstat` | Watch GC numbers over time | Yes |
+| `jcmd` | Ask a running JVM for reports and heap dumps | Yes |
+| `jhsdb` | Attach to a process or a crash dump | Yes |
+| **VisualVM** | See graphs of CPU, heap, classes and threads | No, [download it](https://visualvm.github.io/) |
+
+### A program to watch
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class ExampleAnalysis {
+    static List<String> stringList = new ArrayList<>();
+
+    public static void main(String[] args) throws InterruptedException {
+        for (int i = 0; i < 3_000_000; i++) {
+            stringList.add("String " + i);      // kept, so the old generation grows
+            if (i % 50_000 == 0) {
+                Thread.sleep(200);              // slow it down so we can watch
+            }
+        }
+        System.out.println("done: " + stringList.size());
+    }
+}
+```
+
+Compile and run it, then find its process ID from a second terminal:
+
+```bash
+javac ExampleAnalysis.java
+java -Xms64m -Xmx512m ExampleAnalysis
+jps -l
+```
+
+```text
+22077 ExampleAnalysis
+```
+
+### jstat: numbers over time
+
+```bash
+jstat -gcutil 22077 1000 3     # every 1000 ms, 3 times
+```
+
+```text
+  S0     S1     E      O      M     CCS    YGC     YGCT     FGC    FGCT     CGC    CGCT       GCT
+     - 100.00  37.50  61.83  48.06   7.46     15     0.130     0     0.000     8     0.003     0.133
+     - 100.00  52.94  76.88  48.06   7.46     16     0.145     0     0.000     8     0.003     0.148
+     - 100.00  50.00  83.54  48.06   7.46     17     0.162     0     0.000     8     0.003     0.165
+```
+
+Here the old generation (`O`) keeps rising, because the program keeps every string.
+
+| Column | Meaning |
+|---|---|
+| `S0`, `S1` | Survivor spaces, % used |
+| `E`, `O` | Eden and old generation, % used |
+| `M`, `CCS` | Metaspace and compressed class space, % used |
+| `YGC`, `YGCT` | Number of young collections, and their total time in seconds |
+| `FGC`, `FGCT` | Number of full collections, and their total time |
+| `CGC`, `CGCT` | Number of concurrent collections, and their total time |
+| `GCT` | Total GC time |
+
+`jstat -gc` shows the same spaces in KB: names ending in `C` are **capacity** (`EC`) and in `U` are **used** (`EU`). Add `-t` for a timestamp.
+
+### jcmd and jhsdb: what is in the heap
+
+```bash
+jcmd 22077 GC.class_histogram          # which classes use the most memory
+jcmd 22077 GC.heap_info                # heap sizes right now
+jcmd 22077 GC.heap_dump /tmp/app.hprof # save the whole heap to a file
+jhsdb jmap --heap --pid 22077          # heap configuration and usage
+```
+
+```text
+ num     #instances         #bytes  class name (module)
+   1:       2358076       75553120  [B (java.base)
+   2:       2357996       56591904  java.lang.String (java.base)
+```
+
+`[B` means `byte[]`, which holds the characters of each string.
+
+Attaching with `jhsdb` pauses the application and may need extra permissions, so take care on a production server.
+
+### VisualVM: the same data as graphs
+
+Start VisualVM, then choose your process in the **Applications** list.
+
+| Tab | Shows |
+|---|---|
+| **Overview** | Java version and JVM arguments |
+| **Monitor** | Graphs of CPU, GC activity, heap, classes and threads |
+| **Threads** | What each thread is doing over time |
+| **Sampler** | Takes snapshots at intervals; light on the application |
+| **Profiler** | Adds measuring code; detailed, but slows the application |
+
+Use the Profiler on a development machine, not in production.
+
+### Heap size and thread stack size
+
+See the defaults on your machine:
+
+```bash
+java -XX:+PrintFlagsFinal -version | grep HeapSize      # macOS and Linux
+java -XX:+PrintFlagsFinal -version | findstr HeapSize   # Windows
+```
+
+| Flag | Meaning | Example |
+|---|---|---|
+| `-Xms` | Initial heap size | `-Xms1g` |
+| `-Xmx` | Maximum heap size | `-Xmx2g` |
+| `-Xss` | Stack size of **each** thread (often 1 MB by default) | `-Xss1m` |
+| `-Xmn` | Young generation size | `-Xmn512m` |
+| `-XX:MaxRAMPercentage` | Maximum heap as a share of memory (default 25); useful in containers | `-XX:MaxRAMPercentage=50` |
+
+```bash
+java -Xms1g -Xmx2g -Xss1m ExampleAnalysis
+```
+
+A common rule is to give the heap no more than half of the machine's memory. The JVM also needs memory for the Metaspace, stacks and native code.
+
+| Heap size | Collections | Risk |
+|---|---|---|
+| Too small | Very frequent | High CPU use, `OutOfMemoryError` |
+| Too large | Less frequent | Wasted memory, and longer pauses with some collectors |
+
+As a rough target, spend **less than 5%** of the running time in GC.
+
+### Save a heap dump on failure
+
+A **heap dump** is a snapshot of all objects in memory.
+
+```bash
+java -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/dumps ExampleAnalysis
+```
+
+A heap dump can contain passwords and personal data, so store it safely.
+
+### Metaspace settings
+
+See the Metaspace chapter for how these work.
+
+```bash
+java -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=256m ExampleAnalysis
+```
+
+### Choosing a collector
+
+```bash
+java -XX:+UseSerialGC   ExampleAnalysis
+java -XX:+UseParallelGC -XX:ParallelGCThreads=4 ExampleAnalysis
+java -XX:+UseG1GC       ExampleAnalysis
+java -XX:+UseZGC        ExampleAnalysis
+```
+
+`+` turns an option **on** and `-` turns it **off**.
+
+`System.gc()` only **suggests** a collection. Do not rely on it.
+
+### Reading the heap graph
+
+A healthy heap looks like the teeth of a **saw**: it rises as objects are created and falls back to about the same level after each GC. If the low points keep climbing, suspect a **memory leak**.
+
+### Key points
+
+- Improve code before tuning.
+- Measure memory, latency and throughput.
+- Change one setting at a time.
+- Turn on heap dumps before you need them.
+
+## Avoiding Memory Leaks
+
+### What is a memory leak?
+
+A **memory leak** is memory held by objects that the program **no longer needs**. The garbage collector cannot remove them, because they are still **reachable**.
+
+Think of a cupboard where you keep adding boxes and never throw any out. One day nothing more fits.
+
+The effects:
+
+- the application gets slower as GC works harder
+- it needs restarting now and then
+- it eventually fails with `OutOfMemoryError`
+
+A bigger server only delays the failure, and costs more. Code that runs often leaks faster.
+
+### A leaking program
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class Leak {
+    record Person(String name) { }
+
+    public static void main(String[] args) {
+        List<Person> list = new ArrayList<>();
+        while (true) {
+            Person p = new Person("John");
+            list.add(p);                 // the list keeps every Person alive
+        }
+    }
+}
+```
+
+`p` is replaced on every pass, but the **list** still refers to every `Person`.
+
+```mermaid
+flowchart LR
+    S["Stack<br/>list"] --> L["ArrayList"]
+    L --> A["Person"]
+    L --> B["Person"]
+    L --> C["Person"]
+    L --> D["... millions more"]
+```
+
+### Spotting a leak
+
+```mermaid
+flowchart TB
+    A["1. Watch heap use"] -->|keeps climbing| B["2. Watch GC activity"]
+    B -->|busy but frees little| C["3. Take a heap dump"]
+    C --> D["4. Find the biggest class"]
+    D --> E["5. Find what refers to it"]
+```
+
+This program prints the heap still used **after** each GC. Run it in `leak` mode or `fixed` mode.
+
+```java
+import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.List;
+
+public class Watch {
+    public static void main(String[] args) {
+        boolean leak = args[0].equals("leak");
+        List<byte[]> list = new ArrayList<>();
+        var memory = ManagementFactory.getMemoryMXBean();
+        for (int step = 1; step <= 10; step++) {
+            for (int i = 0; i < 5_000; i++) {
+                list.add(new byte[1024]);
+            }
+            if (!leak) {
+                list.clear();
+            }
+            System.gc();
+            System.out.println("step " + step + ": "
+                    + memory.getHeapMemoryUsage().getUsed() / (1024 * 1024) + " MB used after GC");
+        }
+    }
+}
+```
+
+```bash
+javac Watch.java
+java -Xmx128m Watch leak
+java -Xmx128m Watch fixed
+```
+
+With a leak, the used memory only goes up:
+
+```mermaid
+%%{init: {"themeVariables": {"xyChart": {"plotColorPalette": "#c0392b"}}}}%%
+xychart-beta
+    title "Leak"
+    x-axis "Step" [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    y-axis "MB used after GC" 0 --> 60
+    line [6, 11, 16, 21, 26, 31, 36, 41, 46, 51]
+```
+
+Without one, it stays flat:
+
+```mermaid
+%%{init: {"themeVariables": {"xyChart": {"plotColorPalette": "#2e7d32"}}}}%%
+xychart-beta
+    title "Fixed"
+    x-axis "Step" [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    y-axis "MB used after GC" 0 --> 60
+    line [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+```
+
+### Finding the cause with a heap dump
+
+```bash
+javac Leak.java
+java -Xmx64m -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=leak.hprof Leak
+```
+
+```text
+java.lang.OutOfMemoryError: Java heap space
+Dumping heap to leak.hprof ...
+```
+
+Open `leak.hprof` in VisualVM (**File, Load**) or in Eclipse Memory Analyzer:
+
+1. In the class list, `Leak$Person` has a huge number of instances.
+2. Pick one instance and look at its **references**.
+3. You will see that an `ArrayList` holds it. That is the leak.
+
+### Fixing it
+
+Drop the old list when you have finished with it:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class Fixed {
+    record Person(String name) { }
+
+    public static void main(String[] args) {
+        List<Person> list = new ArrayList<>();
+        for (int i = 1; i <= 50_000_000; i++) {
+            list.add(new Person("John"));
+            if (i % 1_000 == 0) {
+                list = new ArrayList<>();   // old list and its Persons become garbage
+            }
+        }
+        System.out.println("finished, no OutOfMemoryError");
+    }
+}
+```
+
+```text
+finished, no OutOfMemoryError
+```
+
+Replacing the list makes the old list, and the 1,000 objects in it, eligible for GC.
+
+### Common pitfalls
+
+#### Setting references to null
+
+```java
+Person person = new Person();
+// ... use it ...
+person = null;                 // the object is now eligible, if nothing else refers to it
+```
+
+This is **rarely needed**: a local variable disappears when its method returns. It helps mainly with **long-lived** fields, arrays or collections.
+
+#### Not closing resources
+
+Files, sockets and database connections hold memory and operating system resources until they are **closed**. Unclosed writers can also lose data that is still in a buffer.
+
+Use **try-with-resources**. It closes everything automatically, even when an exception is thrown.
+
+```java
+try (BufferedReader reader = new BufferedReader(new FileReader("data.txt"))) {
+    System.out.println(reader.readLine());
+} catch (IOException e) {
+    e.printStackTrace();
+}
+```
+
+This runnable example shows the closing order, which is the reverse of opening:
+
+```java
+public class Resources {
+    static class Demo implements AutoCloseable {
+        private final String name;
+        Demo(String name) { this.name = name; System.out.println("open  " + name); }
+        @Override public void close() { System.out.println("close " + name); }
+    }
+
+    public static void main(String[] args) {
+        try (Demo file = new Demo("file"); Demo reader = new Demo("reader")) {
+            throw new IllegalStateException("read failed");
+        } catch (IllegalStateException e) {
+            System.out.println("caught: " + e.getMessage());
+        }
+    }
+}
+```
+
+```text
+open  file
+open  reader
+close reader
+close file
+caught: read failed
+```
+
+#### Static collections
+
+A `static` collection lives as long as its class, which is usually as long as the application.
+
+```java
+class Registry {
+    private static final List<Person> people = new ArrayList<>();
+
+    static void add(Person p) {
+        people.add(p);        // never removed, so never collected
+    }
+}
+```
+
+Fix it by removing entries, limiting the size, or storing the data in a database or a cache that expires old entries.
+
+#### WeakHashMap
+
+A `WeakHashMap` holds its **keys** weakly. When nothing else uses a key, the entry can be removed.
+
+```java
+import java.util.HashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+public class Weak {
+    public static void main(String[] args) throws InterruptedException {
+        Map<Object, String> strong = new HashMap<>();
+        Map<Object, String> weak = new WeakHashMap<>();
+        strong.put(new Object(), "value");   // nobody else keeps these keys
+        weak.put(new Object(), "value");
+
+        for (int i = 0; i < 50 && !weak.isEmpty(); i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        System.out.println("HashMap size:     " + strong.size());
+        System.out.println("WeakHashMap size: " + weak.size());
+    }
+}
+```
+
+```text
+HashMap size:     1
+WeakHashMap size: 0
+```
+
+Use it only when it is fine to lose the entry. The **values** are held strongly, so a value that refers to its own key keeps the entry alive.
+
+#### Other frequent causes
+
+| Cause | Fix |
+|---|---|
+| Listeners or callbacks added and never removed | Remove them when done |
+| A cache with no size limit | Set a limit or expiry time |
+| `ThreadLocal` values in a thread pool | Call `remove()` after use |
+| A long-lived inner class object holding its outer object | Make the nested class `static` |
+| Keys without proper `equals()` and `hashCode()` | Implement both, or use a `record` |
+
+### Using less memory
+
+These are not leaks, but they create work for the GC.
+
+```java
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
+
+public class Allocation {
+    static final ThreadMXBean BEAN = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    static Object sink;
+
+    static void measure(String label, Runnable work) {
+        long before = BEAN.getCurrentThreadAllocatedBytes();
+        work.run();
+        long kb = (BEAN.getCurrentThreadAllocatedBytes() - before) / 1024;
+        System.out.println(label + kb + " KB");
+    }
+
+    public static void main(String[] args) {
+        measure("String +=      : ", () -> {
+            String s = "";
+            for (int i = 0; i < 10_000; i++) s += i;
+            sink = s;
+        });
+        measure("StringBuilder  : ", () -> {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 10_000; i++) sb.append(i);
+            sink = sb.toString();
+        });
+        measure("Long total     : ", () -> {
+            Long total = 0L;
+            for (long i = 0; i < 1_000_000; i++) total += i;   // new Long again and again
+            sink = total;
+        });
+        measure("long total     : ", () -> {
+            long total = 0;
+            for (long i = 0; i < 1_000_000; i++) total += i;
+            sink = total;
+        });
+    }
+}
+```
+
+Memory allocated in one run on OpenJDK 21:
+
+```text
+String +=      : 185677 KB
+StringBuilder  : 182 KB
+Long total     : 23437 KB
+long total     : 0 KB
+```
+
+- **Strings are immutable**, so `+=` in a loop builds a new string each time. Use `StringBuilder`.
+- **Wrappers** such as `Long` are objects. Arithmetic on them can create a new object each time, so prefer primitives. (Small values are cached and reused.)
+- `BigInteger` and `BigDecimal` cost more than `long` and `double`. Still use `BigDecimal` where exact decimals matter, such as money.
+
+### Key points
+
+- A leak is an unwanted object that is still reachable.
+- Rising memory after GC is the warning sign.
+- A heap dump shows **what** is piling up and **who** holds it.
+- Close resources with try-with-resources.
+- Watch static collections, caches and listeners.
