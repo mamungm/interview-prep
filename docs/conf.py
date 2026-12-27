@@ -67,12 +67,21 @@ html_css_files = [
 #   brew install --cask font-roboto font-jetbrains-mono
 latex_engine = "xelatex"
 latex_elements = {
+    # Blue headings, matching docs/_static/d2l-look.css
+    "sphinxsetup": "TitleColor={HTML}{1976D2}",
     "fontpkg": r"""
-\setmainfont{Roboto}
-\setsansfont{Roboto}
+% XeLaTeX finds no bold face in this Roboto install, so thicken the regular one.
+\setmainfont[AutoFakeBold=3]{Roboto}
+\setsansfont[AutoFakeBold=3]{Roboto}
 \setmonofont[Scale=0.85, Ligatures=NoCommon]{JetBrains Mono}
 """,
     "preamble": r"""
+% Blue chapter titles (sphinxsetup's TitleColor only reaches the sections).
+\makeatletter
+\ChNameVar{\raggedleft\normalsize\py@HeaderFamily\color{TitleColor}}
+\ChNumVar{\raggedleft\Large\py@HeaderFamily\color{TitleColor}}
+\ChTitleVar{\raggedleft\Large\py@HeaderFamily\color{TitleColor}}
+\makeatother
 \definecolor{inlinecodebg}{HTML}{EEF0F3}
 \definecolor{inlinecodefg}{HTML}{B4234A}
 \newsavebox{\inlinecodebox}

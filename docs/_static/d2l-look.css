@@ -88,3 +88,13 @@ html[data-theme="light"] .bd-sidebar-primary { background: #fff; }
   border-left: 3px solid currentColor;
   font-weight: 700;
 }
+
+/* ---- Blue section headings (light mode) ---------------------------------- */
+html[data-theme="light"] .bd-article h1,
+html[data-theme="light"] .bd-article h2,
+html[data-theme="light"] .bd-article h3,
+html[data-theme="light"] .bd-article h4,
+html[data-theme="light"] .bd-article h5,
+html[data-theme="light"] .bd-article h6 {
+  color: #1976d2;
+}
