@@ -1,0 +1,90 @@
+/* Look and feel modelled on the theme in d2l-ai/d2l-en (mxtheme: Material
+   Design, blue primary, deep orange accent). Delete this file and its entry in
+   html_css_files (conf.py) to go back to the default theme. */
+
+html {
+  font-size: 16px;
+  --pst-font-family-base: Roboto, -apple-system, "Segoe UI", sans-serif;
+  --pst-font-family-heading: var(--pst-font-family-base);
+  --pst-font-family-monospace: Menlo, "DejaVu Sans Mono", Consolas, monospace;
+}
+
+/* ---- Colours (light mode only, so dark mode keeps the theme's) ---------- */
+html[data-theme="light"] {
+  --pst-color-background: #fafafa;
+  --pst-color-on-background: #fff;
+  --pst-color-primary: #2196f3;
+  --pst-color-link: #ff6e40;
+  --pst-color-link-hover: #ff6e40;
+  --pst-color-text-base: rgba(0, 0, 0, .87);
+  --pst-color-heading: rgba(0, 0, 0, .87);
+  --pst-color-inline-code: rgba(0, 0, 0, .87);
+}
+
+/* ---- Text and headings -------------------------------------------------- */
+.bd-article { font-size: 1rem; line-height: 1.5rem; }
+.bd-article a.reference { font-weight: 500; }
+.bd-article h1 { font-size: 2rem; line-height: 2.25rem; }
+.bd-article h2 { font-size: 1.75rem; line-height: 2rem; padding-top: 1.5rem; }
+.bd-article h3 { font-size: 1.5rem; line-height: 1.75rem; padding-top: 1rem; }
+.bd-article h4 { font-size: 1.25rem; line-height: 1.5rem; padding-top: .75rem; }
+
+/* ---- Code ---------------------------------------------------------------- */
+html[data-theme="light"] .bd-article div.highlight pre {
+  background: rgba(0, 0, 0, .05);
+  border: none;
+  border-radius: 4px;
+  box-shadow: none;
+  padding: .75rem;
+  font-size: .9rem;
+}
+html[data-theme="light"] .bd-article div[class*="highlight-"],
+html[data-theme="light"] .bd-article div.highlight {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+/* Output of a code cell: plain box with a thin grey border. */
+html[data-theme="light"] .bd-article div.cell_output div.highlight pre {
+  background: #fafafa;
+  border: 1px solid #999;
+}
+html[data-theme="light"] .bd-article code.literal {
+  background: rgba(0, 0, 0, .05);
+  border: none;
+  border-radius: 2px;
+}
+
+/* ---- Blue top bar -------------------------------------------------------- */
+html[data-theme="light"] .bd-header-article,
+html[data-theme="light"] .bd-header-article .header-article-items__start,
+html[data-theme="light"] .bd-header-article .header-article-items__end {
+  background: #2196f3;
+}
+html[data-theme="light"] .bd-header-article {
+  box-shadow: 0 2px 4px rgba(0, 0, 0, .2);
+}
+html[data-theme="light"] .bd-header-article .btn,
+html[data-theme="light"] .bd-header-article .btn i {
+  color: #fff;
+}
+
+/* ---- Left sidebar -------------------------------------------------------- */
+html[data-theme="light"] .bd-sidebar-primary { background: #fff; }
+.bd-sidebar-primary .bd-links a.reference {
+  color: #424242;
+  font-size: 1rem;
+  box-shadow: none;
+}
+.bd-sidebar-primary .bd-links li.current > a.reference {
+  border: none;
+  box-shadow: none;
+  font-weight: 700;
+}
+
+/* ---- Right "Contents" list ----------------------------------------------- */
+.bd-sidebar-secondary .bd-toc a.nav-link { font-size: .75rem; }
+.bd-sidebar-secondary .bd-toc a.nav-link.active {
+  border-left: 3px solid currentColor;
+  font-weight: 700;
+}

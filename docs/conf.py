@@ -45,6 +45,7 @@ nb_execution_cache_path = "_build/.jupyter_cache"
 html_theme = "sphinx_book_theme"
 html_title = project
 html_theme_options = {
+    "pygments_light_style": "friendly",  # code colours used by d2l-en
     "repository_url": f"https://github.com/{GITHUB_USER}/{GITHUB_REPO}",
     "repository_branch": "main",
     "path_to_docs": "docs",
@@ -54,7 +55,11 @@ html_theme_options = {
     "use_download_button": True,     # download page as .ipynb / .md / .pdf
 }
 html_static_path = ["_static"]
-html_css_files = ["custom.css"]   # wider main text column
+html_css_files = [
+    "https://fonts.googleapis.com/css2?family=Roboto:ital,wght@0,400;0,500;0,700;1,400&display=swap",
+    "custom.css",     # wider main text column
+    "d2l-look.css",   # d2l-en look and feel
+]
 
 
 # ---- PDF (LaTeX) -----------------------------------------------------------
