@@ -17,6 +17,7 @@ extensions = [
 ]
 
 myst_fence_as_directive = ["mermaid"]
+mermaid_fullscreen = False
 
 # Draw diagrams at their natural size instead of stretching them to the page.
 mermaid_init_config = {

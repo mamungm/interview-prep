@@ -23,3 +23,11 @@ pre.mermaid > svg {
   display: block;
   margin: 0 auto;
 }
+
+/* Mermaid: no grey code-block box around diagrams. */
+pre.mermaid {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
