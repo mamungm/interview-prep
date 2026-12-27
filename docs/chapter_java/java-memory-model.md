@@ -1749,7 +1749,15 @@ flowchart LR
 
 #### G1 GC (Garbage First)
 
-G1 is the **default collector**. It cuts the heap into many **equal-sized regions** (1 MB to 32 MB, chosen by the JVM). Each region plays one role at a time, and the role can change.
+G1 is the **default garbage collector** since Java 9 on server-class machines.
+
+**The problem:** cleaning a large heap all at once takes a long time, and your application has to wait.
+
+**G1's answer:** split the heap into many small blocks, and clean only **some of them** each time.
+
+**Regions**
+
+The blocks are called **regions**. They all have the same size (usually 1 MB to 32 MB), and each one has one job at a time. Here is a small example of a G1 heap:
 
 ```mermaid
 flowchart TB
@@ -1775,37 +1783,116 @@ flowchart TB
     class c,h free
 ```
 
-A **humongous** object is one at least half a region in size. It gets one or more regions of its own.
+The regions of one type **do not need to be next to each other**. They can be anywhere in the heap.
 
-**The G1 cycle:**
+| Color | Region type | What it holds |
+|---|---|---|
+| Yellow | **Eden** | New objects |
+| Yellow | **Survivor** | Young objects that survived at least one collection |
+| Blue | **Old** | Objects that have lived for a long time |
+| Purple | **Humongous** | Very large objects (half a region or bigger) |
+| Dashed | **Free** | Nothing yet |
+
+A region's job can change. For example, after an Eden region is cleaned, it becomes Free, and later it can be used as Old.
+
+In G1, a **humongous object** is an object that is at least half the size of a region, such as a very large array.
+
+**Why G1 treats it separately?**
+
+**It may not fit.** A very large object can be bigger than a whole region, so G1 gives it several free regions next to each other.
+
+**Copying it is expensive.** G1 normally moves live objects from region to region. A humongous object is not created in Eden and is normally not copied. It goes straight into its own regions, which count as part of the old generation.
+
+**Why "Garbage First"?**
+
+Imagine three old regions:
+
+| Region | Garbage | Live objects |
+|---|---|---|
+| A | 90% | 10% |
+| B | 50% | 50% |
+| C | 10% | 90% |
+
+G1 cleans **A first**. It frees the most memory and has the least to copy.
+
+**How G1 works**
+
+G1 cleans **a few regions at a time**, so it does not have to stop your application for the whole heap.
 
 ```mermaid
 flowchart LR
-    Y["Young collections<br/>pause"] -->|old space filling| M["Concurrent marking<br/>app runs"]
-    M --> RC["Remark and cleanup<br/>short pauses"]
-    RC --> X["Mixed collections<br/>young + some old"]
-    X --> Y
+    E["1. New objects<br/>go into Eden"] --> Y["2. Young collection<br/>app stops"]
+    Y -->|old space filling| M["3. Concurrent marking<br/>app mostly runs"]
+    M --> X["4. Mixed collections<br/>app stops"]
+    Y -->|Eden fills again| E
+    X --> E
     classDef run fill:#b7e1a1,stroke:#4a7a32,color:#000
     classDef stop fill:#f4a6a6,stroke:#a33,color:#000
-    class M run
-    class Y,RC,X stop
+    class E,M run
+    class Y,X stop
 ```
 
-1. **Young collections** copy live objects out of Eden and survivor regions.
-2. When the heap is filling (by default around 45% occupancy, then adjusted automatically), G1 **marks concurrently**.
-3. Marking shows how much garbage each old region holds.
-4. **Mixed collections** then clean young regions plus the old regions with the most garbage.
+**1. New objects go into Eden**
 
-Copying live objects out of a region also **compacts** the heap. If G1 cannot free memory fast enough, it falls back to a slow **full GC**.
+Your program creates objects in Eden regions. Humongous objects are the exception and get their own regions.
+
+**2. Young collection (app stops)**
+
+When Eden's share of the heap is full, G1 pauses the application and:
+
+- finds the young objects that are still in use
+- copies them into Survivor regions, or into Old regions if they have survived long enough
+- marks the emptied regions as Free
+
+Dead objects are never copied, so this is fast when most objects die young.
+
+**Example:** A and D are still in use. B and C are garbage.
+
+```mermaid
+flowchart LR
+    subgraph before["Before"]
+        direction TB
+        r1["R1: Eden<br/>A, B"] ~~~ r2["R2: Eden<br/>C, D"] ~~~ r3["R3: Free"]
+    end
+    subgraph after["After"]
+        direction TB
+        s1["R1: Free"] ~~~ s2["R2: Free"] ~~~ s3["R3: Survivor<br/>A, D"]
+    end
+    before ==>|copy live objects| after
+    classDef young fill:#ffe0a3,stroke:#8a6000,color:#000
+    classDef free fill:none,stroke-dasharray:5
+    class r1,r2,s3 young
+    class r3,s1,s2 free
+```
+
+**3. Concurrent marking (app mostly runs)**
+
+Old objects slowly fill the heap. At about 45% full (G1 later adjusts this), G1 starts checking which old objects are still in use. Most of this work runs alongside your application, with a few short pauses. Regions with **no live objects** are freed right away.
+
+**4. Mixed collections (app stops)**
+
+G1 now knows how much garbage each old region has. It cleans all the young regions plus **some** old regions, choosing those with the most garbage first. It spreads this work over several short pauses.
+
+**How G1 controls pause time**
+
+You give G1 a goal (200 ms by default). It estimates how long each region takes to clean, and picks only as many as it expects to fit. This is a target, not a guarantee.
+
+**When things go wrong**
+
+If new objects arrive faster than G1 can free space, it runs a **full GC** over the whole heap. This causes a long pause.
+
+**Useful flags**
 
 | Flag | Meaning |
 |---|---|
-| `-XX:MaxGCPauseMillis=200` | Pause time goal (200 ms is the default) |
-| `-XX:G1HeapRegionSize=8m` | Region size |
-| `-XX:InitiatingHeapOccupancyPercent=45` | Starting point for concurrent marking |
-| `-XX:+UseStringDeduplication` | Let equal strings share their character data |
+| `-XX:MaxGCPauseMillis=200` | Target pause time (default 200 ms). It is a goal, not a promise. |
+| `-XX:G1HeapRegionSize=8m` | Size of each region |
+| `-XX:InitiatingHeapOccupancyPercent=45` | How full the heap is when marking first starts |
+| `-XX:+UseStringDeduplication` | Equal strings share the same character data |
 
-A lower pause goal means G1 does less per pause, so it collects more often.
+A smaller pause target means G1 cleans less each time, so it has to clean more often.
+
+**In one line:** G1 keeps pauses short by cleaning the heap a few regions at a time, starting with the ones that have the most garbage.
 
 #### ZGC (Z Garbage Collector)
 
