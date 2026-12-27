@@ -839,10 +839,24 @@ Common GC roots:
 - static variables
 - JNI references held for native code
 
-```{figure} image/java-memory-model/gc-roots-live-objects.svg
-:alt: GC roots and live objects
-:width: 800px
-:align: center
+```mermaid
+%%{init: {"flowchart": {"rankSpacing": 6}}}%%
+flowchart TB
+    subgraph G[" "]
+        direction LR
+        R["GC root<br/>(local variable)"] --> A["Object A<br/>live"]
+        A --> B["Object B<br/>live"]
+        C["Object C<br/>garbage"] --> D["Object D<br/>garbage"]
+        R ~~~ C
+    end
+    G ~~~ T["Figure:#nbsp;GC#nbsp;roots#nbsp;and#nbsp;live#nbsp;objects"]
+    style G fill:none,stroke:none
+    classDef live fill:#d5e8d4,stroke:#82b366,color:#000
+    classDef dead fill:#f8cecc,stroke:#b85450,color:#000
+    classDef caption fill:none,stroke:none
+    class R,A,B live
+    class C,D dead
+    class T caption
 ```
 
 C refers to D, but no root reaches C, so **both** are garbage.
@@ -881,10 +895,10 @@ true
 
 ### The heap generations
 
-```{figure} image/java-memory-model/heap-generations.svg
-:alt: Heap generations
-:width: 600px
-:align: center
+```mermaid
+flowchart TB
+    H["<div style='display:flex;gap:40px;width:380px;text-align:center;white-space:nowrap'><div>Young generation<div style='box-sizing:border-box;width:170px;height:180px;line-height:178px;background:rgb(255,242,204);border:1px solid rgb(109,81,0);color:black'>Eden space</div><div style='box-sizing:border-box;width:170px;height:60px;line-height:58px;background:rgb(213,232,212);border:1px solid rgb(68,110,44);color:black'>Survivor space S0</div><div style='box-sizing:border-box;width:170px;height:60px;line-height:58px;background:rgb(213,232,212);border:1px solid rgb(68,110,44);color:black'>Survivor space S1</div></div><div>Old generation<div style='box-sizing:border-box;width:170px;height:300px;line-height:298px;background:rgb(238,238,238);border:1px solid rgb(54,57,61);color:black'>Tenured space</div></div></div><div style='text-align:center;margin-top:10px'>Figure: Heap generations</div>"]
+    style H fill:none,stroke:none
 ```
 
 | Space | Holds | Cleaned by |
@@ -929,20 +943,46 @@ swap target and source for next time
 
 ### Minor GC with S0 as the target
 
-```{figure} image/java-memory-model/minor_gc_with_s0_as_the_target.svg
-:alt: Minor GC with S0 as the target
-:width: 600px
-:align: center
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 80, "rankSpacing": 1}}}%%
+flowchart TB
+    subgraph G[" "]
+        direction LR
+        E["#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;Eden#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;"] -->|"live, age = 1"| S0["#nbsp;#nbsp;#nbsp;S0 (target)#nbsp;#nbsp;#nbsp;"]
+        S1["#nbsp;#nbsp;S1 (source)#nbsp;#nbsp;"] -->|"young survivors, age + 1"| S0
+        S1 -->|"old enough"| O["Old generation"]
+    end
+    G ~~~ C["Figure:#nbsp;Minor#nbsp;GC#nbsp;with#nbsp;S0#nbsp;as#nbsp;the#nbsp;target"]
+    style G fill:none,stroke:none
+    style E fill:#fff2cc,stroke:#000,color:#000
+    style S0 fill:#d5e8d4,stroke:#000,color:#000
+    style S1 fill:#d5e8d4,stroke:#000,color:#000
+    style O fill:#eeeeee,stroke:#36393d,color:#000
+    style C fill:none,stroke:none
+    linkStyle default interpolate linear
 ```
 
 ### Minor GC with S1 as the target
 
 The next run swaps the roles.
 
-```{figure} image/java-memory-model/minor_gc_with_s1_as_the_target.svg
-:alt: Minor GC with S1 as the target
-:width: 600px
-:align: center
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 80, "rankSpacing": 1}}}%%
+flowchart TB
+    subgraph G[" "]
+        direction LR
+        E["#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;Eden#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;#nbsp;"] -->|"live, age = 1"| S1["#nbsp;#nbsp;#nbsp;S1 (target)#nbsp;#nbsp;#nbsp;"]
+        S0["#nbsp;#nbsp;S0 (source)#nbsp;#nbsp;"] -->|"young survivors, age + 1"| S1
+        S0 -->|"old enough"| O["Old generation"]
+    end
+    G ~~~ C["Figure:#nbsp;Minor#nbsp;GC#nbsp;with#nbsp;S1#nbsp;as#nbsp;the#nbsp;target"]
+    style G fill:none,stroke:none
+    style E fill:#fff2cc,stroke:#000,color:#000
+    style S0 fill:#d5e8d4,stroke:#000,color:#000
+    style S1 fill:#d5e8d4,stroke:#000,color:#000
+    style O fill:#eeeeee,stroke:#36393d,color:#000
+    style C fill:none,stroke:none
+    linkStyle default interpolate linear
 ```
 
 ### Worked example
