@@ -13,9 +13,18 @@ extensions = [
     "sphinx_copybutton",  # copy button on code blocks
     "sphinx_design",      # tabs, cards, grids
     "sphinxcontrib.mermaid",
+    "sphinxcontrib.rsvgconverter",
 ]
 
 myst_fence_as_directive = ["mermaid"]
+
+# Draw diagrams at their natural size instead of stretching them to the page.
+mermaid_init_config = {
+    "startOnLoad": False,
+    **{kind: {"useMaxWidth": False}
+       for kind in ("flowchart", "sequence", "class", "state", "er", "gantt",
+                    "journey", "pie", "mindmap", "timeline", "block", "xyChart")},
+}
 
 exclude_patterns = ["_build", "**.ipynb_checkpoints", "Thumbs.db", ".DS_Store"]
 
