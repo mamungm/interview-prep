@@ -2906,6 +2906,8 @@ Open `leak.hprof` in VisualVM (**File, Load**) or in Eclipse Memory Analyzer:
 2. Pick one instance and look at its **references**.
 3. You will see that an `ArrayList` holds it. That is the leak.
 
+![Leak.java](image/leak.person.png)
+
 ### Fixing it
 
 Drop the old list when you have finished with it:
