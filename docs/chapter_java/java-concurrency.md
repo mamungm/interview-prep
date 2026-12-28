@@ -125,7 +125,16 @@ public class Counter {
 }
 ```
 
-![Non-thread-safe](image/threadsafe_nonthreadsafe.png)
+```mermaid
+flowchart LR
+    LA["A"] ~~~ A1["value → 9"] --> A2["9 + 1 → 10"] --> A3["value = 10"]
+    LB["B"] ~~~ S[" "] --> B1["value → 9"] --> B2["9 + 1 → 10"] --> B3["value = 10"]
+
+    classDef label fill:none,stroke:none,font-weight:bold
+    classDef blank fill:none,stroke:none
+    class LA,LB label
+    class S blank
+```
 
 **Thread-safe:**
 
@@ -413,14 +422,44 @@ public class SynchronizedInteger {
 ```
 
 ### Non-atomic 64-bit Operations
-
 Reads and writes are normally atomic, but for non-volatile `long` and `double` the JVM may split them into two 32-bit operations. A thread could read the high half of one value and the low half of another. Shared mutable `long`/`double` variables must be `volatile` or lock-guarded.
 
 ### Locking and Visibility
 
 If thread A leaves a `synchronized` block and thread B then enters one guarded by the **same lock**, B sees everything A did in or before its block. Without synchronization there is no such guarantee.
 
-![Visibility guarantees for synchronization](image/visibility_guarantees_for_synchronization.png)
+```mermaid
+%%{init: {"block": {"padding": 16}, "themeCSS": ".edgeLabel { translate: 0px 32px; background: transparent; } .edgeLabel rect { opacity: 0; } .edgeLabel p, .edgeLabel span { background: transparent !important; }"}}%%
+block-beta
+    columns 3
+    TA["Thread A"] space space
+    y["y = 1"] space space
+    la["lock M"] space space
+    x["x = 1"] n1["&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Everything before&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<br/>the unlock on M..."] TB["Thread B"]
+    ua["unlock M"] space lb["lock M"]
+    endA[" "] space ix["i = x"]
+    space:2 ub["unlock M"]
+    space:2 jy["j = y"]
+    space:2 endB[" "]
+
+    y --> la
+    la --> x
+    x --> ua
+    ua --> endA
+    ua -- "... is visible to everything<br/>after the lock on M" --> lb
+    TB --> lb
+    lb --> ix
+    ix --> ub
+    ub --> jy
+    jy --> endB
+
+    classDef box fill:#ffffff,stroke:#555555,color:#222222
+    classDef shaded fill:#d9d9d9,stroke:#555555,color:#222222
+    classDef text fill:none,stroke:none,color:#222222
+    class ua,lb box
+    class y,la,x,ix,ub,jy shaded
+    class TA,TB,n1,endA,endB text
+```
 
 ### Volatile Variables
 
