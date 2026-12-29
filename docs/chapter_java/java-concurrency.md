@@ -1151,3 +1151,1897 @@ public List<TravelQuote> getRankedTravelQuotes(
 - Structuring applications around tasks simplifies development and enables concurrency
 - `Executor` decouples submission from execution policy; prefer it to creating threads yourself
 - Sensible **task boundaries** are key: sometimes obvious, sometimes analysis is needed to find finer-grained parallelism
+
+## Cancellation and Shutdown
+
+Starting tasks and threads is easy; stopping them **safely, quickly and reliably** is not. Java has no safe way to force a thread to stop. It offers **interruption**, a cooperative mechanism by which one thread *asks* another to stop.
+
+Cooperation is needed because an immediate stop could leave shared data inconsistent. The code being cancelled knows best how to clean up.
+
+### Task Cancellation
+
+A task is **cancellable** if outside code can move it to completion before it would finish normally.
+
+| Reason               | Example                                                              |
+| -------------------- | -------------------------------------------------------------------- |
+| User request         | A "Cancel" button, or a management interface such as JMX             |
+| Time limit           | Search for a fixed time, keep the best answer found                  |
+| Application event    | One task finds a solution, so the others stop                        |
+| Error                | A crawler finds the disk full, so crawling tasks stop (and may save state) |
+| Shutdown             | Queued and running work must be finished or cancelled                |
+
+A cancellable task needs a **cancellation policy**:
+
+1. **How** other code requests cancellation
+2. **When** the task checks for the request
+3. **What** it does in response
+
+The simplest mechanism is a `volatile` flag that the task polls.
+
+```java
+@ThreadSafe
+public class PrimeGenerator implements Runnable {
+    @GuardedBy("this")
+    private final List<BigInteger> primes = new ArrayList<>();
+    private volatile boolean cancelled;
+
+    public void run() {
+        BigInteger p = BigInteger.ONE;
+        while (!cancelled) {
+            p = p.nextProbablePrime();
+            synchronized (this) {
+                primes.add(p);
+            }
+        }
+    }
+
+    public void cancel() { cancelled = true; }
+
+    public synchronized List<BigInteger> get() {
+        return new ArrayList<>(primes);
+    }
+}
+```
+
+Running it for about one second:
+
+```java
+List<BigInteger> aSecondOfPrimes() throws InterruptedException {
+    PrimeGenerator generator = new PrimeGenerator();
+    new Thread(generator).start();
+    try {
+        SECONDS.sleep(1);
+    } finally {
+        generator.cancel();   // runs even if sleep is interrupted
+    }
+    return generator.get();
+}
+```
+
+#### Interruption
+
+A flag fails if the task is **blocked**: it never gets back to the check.
+
+```java
+// Don't do this
+class BrokenPrimeProducer extends Thread {
+    private final BlockingQueue<BigInteger> queue;
+    private volatile boolean cancelled = false;
+
+    BrokenPrimeProducer(BlockingQueue<BigInteger> queue) { this.queue = queue; }
+
+    public void run() {
+        try {
+            BigInteger p = BigInteger.ONE;
+            while (!cancelled)
+                queue.put(p = p.nextProbablePrime());  // may block forever
+        } catch (InterruptedException consumed) { }
+    }
+
+    public void cancel() { cancelled = true; }
+}
+```
+
+If the consumer stops taking primes and the queue fills, the producer stays stuck in `put` and never sees `cancelled`.
+
+Each thread has a boolean **interrupted status**:
+
+| `Thread` method        | Behavior                                                          |
+| ---------------------- | ----------------------------------------------------------------- |
+| `interrupt()`          | Sets the target thread's interrupted status                       |
+| `isInterrupted()`      | Returns the target thread's status                                |
+| `interrupted()` (static) | **Clears** the current thread's status and returns the old value |
+
+- Blocking methods such as `sleep`, `wait` and `join` respond by **clearing the status** and throwing `InterruptedException`.
+- If the thread isn't blocked, the status stays set ("sticky") until someone clears it.
+
+> Calling `interrupt` does not stop the target thread. It only delivers the request.
+
+> **Interruption is usually the most sensible way to implement cancellation.**
+
+The fix:
+
+```java
+class PrimeProducer extends Thread {
+    private final BlockingQueue<BigInteger> queue;
+
+    PrimeProducer(BlockingQueue<BigInteger> queue) { this.queue = queue; }
+
+    public void run() {
+        try {
+            BigInteger p = BigInteger.ONE;
+            while (!Thread.currentThread().isInterrupted())
+                queue.put(p = p.nextProbablePrime());
+        } catch (InterruptedException consumed) {
+            /* Allow thread to exit */
+        }
+    }
+
+    public void cancel() { interrupt(); }
+}
+```
+
+The loop test isn't strictly needed, since `put` detects interruption, but it avoids starting a long prime search after a cancel request.
+
+#### Interruption Policies
+
+An **interruption policy** says how a thread reacts to interruption: what it does, what work is atomic, and how quickly it responds. The most sensible policy is to exit as soon as practical, clean up, and possibly notify the owner.
+
+**Tasks and threads are different.** A task *borrows* a thread, for example from a pool. One interrupt may mean both "cancel this task" and "shut down this worker".
+
+- Task code should **preserve the interrupted status** so the thread's owner can act on it:
+
+  ```java
+  Thread.currentThread().interrupt();
+  ```
+
+- A task may delay its response, for example to finish an update, and then report the interruption.
+
+> **Don't interrupt a thread unless you know what interruption means to it.** Only its owner should interrupt it.
+
+#### Responding to Interruption
+
+When an interruptible method throws `InterruptedException`, either:
+
+1. **Propagate it**, making your method interruptible too, or
+2. **Restore the status** so code higher up can handle it (for example inside a `Runnable`)
+
+```java
+BlockingQueue<Task> queue;
+
+public Task getNextTask() throws InterruptedException {
+    return queue.take();
+}
+```
+
+> Only code that implements a thread's interruption policy may swallow an interrupt. General-purpose task and library code never should.
+
+A task that **can't be cancelled** but calls interruptible methods should retry, and restore the status only on the way out. Restoring it at once would make `take` throw again, looping forever.
+
+```java
+public Task getNextTask(BlockingQueue<Task> queue) {
+    boolean interrupted = false;
+    try {
+        while (true) {
+            try {
+                return queue.take();
+            } catch (InterruptedException e) {
+                interrupted = true;   // fall through and retry
+            }
+        }
+    } finally {
+        if (interrupted)
+            Thread.currentThread().interrupt();
+    }
+}
+```
+
+Code with no blocking calls can poll the interrupted status. How often to poll is a trade-off between efficiency and responsiveness.
+
+#### Example: Timed Run
+
+Goal: run any `Runnable` for at most a given time.
+
+**Attempt 1:** interrupt the calling thread later.
+
+```java
+// Don't do this
+private static final ScheduledExecutorService cancelExec = ...;
+
+public static void timedRun(Runnable r, long timeout, TimeUnit unit) {
+    final Thread taskThread = Thread.currentThread();
+    cancelExec.schedule(() -> taskThread.interrupt(), timeout, unit);
+    r.run();
+}
+```
+
+<details>
+<summary>Why it fails</summary>
+
+- `timedRun` doesn't know the caller's interruption policy.
+- If the task finishes early, the interrupt may fire after `timedRun` has returned, hitting unrelated code.
+- If the task ignores interruption, `timedRun` returns late or never.
+
+</details>
+
+**Attempt 2:** run the task in its own thread.
+
+```java
+public static void timedRun(final Runnable r, long timeout, TimeUnit unit)
+        throws InterruptedException {
+    class RethrowableTask implements Runnable {
+        private volatile Throwable t;
+
+        public void run() {
+            try { r.run(); }
+            catch (Throwable t) { this.t = t; }
+        }
+
+        void rethrow() {
+            if (t != null)
+                throw launderThrowable(t);
+        }
+    }
+
+    RethrowableTask task = new RethrowableTask();
+    final Thread taskThread = new Thread(task);
+    taskThread.start();
+    cancelExec.schedule(() -> taskThread.interrupt(), timeout, unit);
+    taskThread.join(unit.toMillis(timeout));
+    task.rethrow();
+}
+```
+
+It returns on time and passes exceptions to the caller. The weakness: after a timed `join`, you can't tell whether the thread **finished** or the wait **timed out**.
+
+#### Cancellation via `Future`
+
+`Future.cancel(mayInterruptIfRunning)` returns whether the cancellation attempt succeeded, not whether the task noticed it.
+
+| Argument | Effect                                               |
+| -------- | ---------------------------------------------------- |
+| `true`   | Interrupts the thread if the task is running         |
+| `false`  | Only stops a task that hasn't started                |
+
+Standard `Executor` threads have a policy that supports cancellation, so `cancel(true)` is safe with them. Never interrupt a pool thread directly: you don't know which task it is running.
+
+```java
+public static void timedRun(Runnable r, long timeout, TimeUnit unit)
+        throws InterruptedException {
+    Future<?> task = taskExec.submit(r);
+    try {
+        task.get(timeout, unit);
+    } catch (TimeoutException e) {
+        // task will be cancelled below
+    } catch (ExecutionException e) {
+        // exception thrown in task; rethrow
+        throw launderThrowable(e.getCause());
+    } finally {
+        // harmless if the task already completed
+        task.cancel(true);
+    }
+}
+```
+
+> When you no longer need a result, **cancel the task** with `Future.cancel`.
+
+#### Non-interruptible Blocking
+
+Some blocking operations ignore interruption; the interrupt only sets the status. Each needs its own way out.
+
+| Blocked on                       | How to unblock                                                     |
+| -------------------------------- | ------------------------------------------------------------------ |
+| `java.io` socket `read`/`write`  | Close the socket; the thread gets `SocketException`                |
+| `java.nio` `InterruptibleChannel` | Interrupt (`ClosedByInterruptException`) or close (`AsynchronousCloseException`); either closes the channel |
+| `Selector.select`                | Call `wakeup` to make it return early, or `close` the selector     |
+| Intrinsic lock                   | Not possible; use `Lock.lockInterruptibly()` instead               |
+
+Override `interrupt` to hide the special handling:
+
+```java
+public class ReaderThread extends Thread {
+    private final Socket socket;
+    private final InputStream in;
+
+    public ReaderThread(Socket socket) throws IOException {
+        this.socket = socket;
+        this.in = socket.getInputStream();
+    }
+
+    @Override
+    public void interrupt() {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+        } finally {
+            super.interrupt();
+        }
+    }
+
+    public void run() {
+        try {
+            byte[] buf = new byte[BUFSZ];
+            while (true) {
+                int count = in.read(buf);
+                if (count < 0)
+                    break;
+                else if (count > 0)
+                    processBuffer(buf, count);
+            }
+        } catch (IOException e) { /* Allow thread to exit */ }
+    }
+}
+```
+
+#### Custom Cancellation with `newTaskFor`
+
+The same idea works for tasks: since Java 6, override `newTaskFor` to return a `Future` with its own `cancel`. It can close sockets, log, or gather statistics.
+
+```java
+public interface CancellableTask<T> extends Callable<T> {
+    void cancel();
+    RunnableFuture<T> newTask();
+}
+
+@ThreadSafe
+public class CancellingExecutor extends ThreadPoolExecutor {
+    ...
+    protected <T> RunnableFuture<T> newTaskFor(Callable<T> callable) {
+        if (callable instanceof CancellableTask)
+            return ((CancellableTask<T>) callable).newTask();
+        else
+            return super.newTaskFor(callable);
+    }
+}
+
+public abstract class SocketUsingTask<T> implements CancellableTask<T> {
+    @GuardedBy("this") private Socket socket;
+
+    protected synchronized void setSocket(Socket s) { socket = s; }
+
+    public synchronized void cancel() {
+        try {
+            if (socket != null)
+                socket.close();
+        } catch (IOException ignored) { }
+    }
+
+    public RunnableFuture<T> newTask() {
+        return new FutureTask<T>(this) {
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                try {
+                    SocketUsingTask.this.cancel();
+                } finally {
+                    return super.cancel(mayInterruptIfRunning);
+                }
+            }
+        };
+    }
+}
+```
+
+### Stopping a Thread-based Service
+
+Services such as thread pools own threads and often outlive the method that created them.
+
+- A thread should be interrupted or changed only by its **owner**, usually the class that created it.
+- Ownership is **not transitive**: the application owns the service, the service owns the workers. The application shuts down the *service*, not the workers.
+
+> **Provide lifecycle methods** whenever a thread-owning service outlives the method that created it.
+
+#### Example: A Logging Service
+
+Many threads produce log messages; one logger thread writes them.
+
+```java
+public class LogWriter {
+    private final BlockingQueue<String> queue;
+    private final LoggerThread logger;
+
+    public LogWriter(Writer writer) {
+        this.queue = new LinkedBlockingQueue<>(CAPACITY);
+        this.logger = new LoggerThread(writer);
+    }
+
+    public void start() { logger.start(); }
+
+    public void log(String msg) throws InterruptedException {
+        queue.put(msg);
+    }
+
+    private class LoggerThread extends Thread {
+        private final PrintWriter writer;
+        ...
+        public void run() {
+            try {
+                while (true)
+                    writer.println(queue.take());
+            } catch (InterruptedException ignored) {
+            } finally {
+                writer.close();
+            }
+        }
+    }
+}
+```
+
+Just interrupting the logger **loses queued messages** and can leave producers **blocked forever** in `log`.
+
+Adding a flag is still unreliable, because it is **check-then-act**: a producer can pass the check just before shutdown and then block.
+
+```java
+// Unreliable
+public void log(String msg) throws InterruptedException {
+    if (!shutdownRequested)
+        queue.put(msg);
+    else
+        throw new IllegalStateException("logger is shut down");
+}
+```
+
+**Fix:** atomically check for shutdown and **reserve** the right to submit. The lock is not held during `put`, which may block.
+
+```java
+public class LogService {
+    private final BlockingQueue<String> queue;
+    private final LoggerThread loggerThread;
+    private final PrintWriter writer;
+    @GuardedBy("this") private boolean isShutdown;
+    @GuardedBy("this") private int reservations;
+
+    public void start() { loggerThread.start(); }
+
+    public void stop() {
+        synchronized (this) { isShutdown = true; }
+        loggerThread.interrupt();
+    }
+
+    public void log(String msg) throws InterruptedException {
+        synchronized (this) {
+            if (isShutdown)
+                throw new IllegalStateException("logger is shut down");
+            ++reservations;
+        }
+        queue.put(msg);
+    }
+
+    private class LoggerThread extends Thread {
+        public void run() {
+            try {
+                while (true) {
+                    try {
+                        synchronized (LogService.this) {
+                            if (isShutdown && reservations == 0)
+                                break;
+                        }
+                        String msg = queue.take();
+                        synchronized (LogService.this) { --reservations; }
+                        writer.println(msg);
+                    } catch (InterruptedException e) { /* retry */ }
+                }
+            } finally {
+                writer.close();
+            }
+        }
+    }
+}
+```
+
+*Note: the book's listing writes `synchronized (this)` inside `LoggerThread`, which locks the thread object. `LogService.this` is the lock that guards these fields.*
+
+#### `ExecutorService` Shutdown
+
+| Method          | Trade-off                                             |
+| --------------- | ----------------------------------------------------- |
+| `shutdown()`    | Slower but safer: all queued tasks are processed      |
+| `shutdownNow()` | Faster but riskier: tasks may be interrupted midway   |
+
+A service can wrap an executor, extending the ownership chain: application → service → executor → threads.
+
+```java
+public class LogService {
+    private final ExecutorService exec = newSingleThreadExecutor();
+    ...
+    public void start() { }
+
+    public void stop() throws InterruptedException {
+        try {
+            exec.shutdown();
+            exec.awaitTermination(TIMEOUT, UNIT);
+        } finally {
+            writer.close();
+        }
+    }
+
+    public void log(String msg) {
+        try {
+            exec.execute(new WriteTask(msg));
+        } catch (RejectedExecutionException ignored) { }
+    }
+}
+```
+
+#### Poison Pills
+
+A **poison pill** is a special queue item meaning "stop when you get this". With a FIFO queue, all earlier work is processed first. Producers must submit nothing after the pill.
+
+```java
+public class IndexingService {
+    private static final File POISON = new File("");
+    private final IndexerThread consumer = new IndexerThread();
+    private final CrawlerThread producer = new CrawlerThread();
+    private final BlockingQueue<File> queue;
+    private final FileFilter fileFilter;
+    private final File root;
+
+    class CrawlerThread extends Thread {
+        public void run() {
+            try {
+                crawl(root);
+            } catch (InterruptedException e) { /* fall through */
+            } finally {
+                while (true) {
+                    try {
+                        queue.put(POISON);
+                        break;
+                    } catch (InterruptedException e1) { /* retry */ }
+                }
+            }
+        }
+
+        private void crawl(File root) throws InterruptedException { ... }
+    }
+
+    class IndexerThread extends Thread {
+        public void run() {
+            try {
+                while (true) {
+                    File file = queue.take();
+                    if (file == POISON)
+                        break;
+                    else
+                        indexFile(file);
+                }
+            } catch (InterruptedException consumed) { }
+        }
+    }
+
+    public void start() {
+        producer.start();
+        consumer.start();
+    }
+
+    public void stop() { producer.interrupt(); }
+
+    public void awaitTermination() throws InterruptedException {
+        consumer.join();
+    }
+}
+```
+
+- Works only when the **number of producers and consumers is known**
+- Many producers: the consumer stops after one pill per producer
+- Many consumers: put one pill per consumer
+- Reliable only with **unbounded queues**
+
+#### One-shot Execution Service
+
+If a method runs a batch of tasks and returns only when they finish, use a **private executor** that lives only as long as the call.
+
+```java
+boolean checkMail(Set<String> hosts, long timeout, TimeUnit unit)
+        throws InterruptedException {
+    ExecutorService exec = Executors.newCachedThreadPool();
+    final AtomicBoolean hasNewMail = new AtomicBoolean(false);
+    try {
+        for (final String host : hosts)
+            exec.execute(() -> {
+                if (checkMail(host))
+                    hasNewMail.set(true);
+            });
+    } finally {
+        exec.shutdown();
+        exec.awaitTermination(timeout, unit);
+    }
+    return hasNewMail.get();
+}
+```
+
+#### Limitations of `shutdownNow`
+
+`shutdownNow` returns tasks that **never started**, but not those that **started and didn't finish**. You can track these by wrapping the executor.
+
+```java
+public class TrackingExecutor extends AbstractExecutorService {
+    private final ExecutorService exec;
+    private final Set<Runnable> tasksCancelledAtShutdown =
+            Collections.synchronizedSet(new HashSet<>());
+    ...
+    public List<Runnable> getCancelledTasks() {
+        if (!exec.isTerminated())
+            throw new IllegalStateException(...);
+        return new ArrayList<>(tasksCancelledAtShutdown);
+    }
+
+    public void execute(final Runnable runnable) {
+        exec.execute(() -> {
+            try {
+                runnable.run();
+            } finally {
+                if (isShutdown() && Thread.currentThread().isInterrupted())
+                    tasksCancelledAtShutdown.add(runnable);
+            }
+        });
+    }
+
+    // delegate other ExecutorService methods to exec
+}
+```
+
+A web crawler can use it to save unfinished pages and resume later:
+
+```java
+public abstract class WebCrawler {
+    private volatile TrackingExecutor exec;
+    @GuardedBy("this")
+    private final Set<URL> urlsToCrawl = new HashSet<>();
+    ...
+    public synchronized void start() {
+        exec = new TrackingExecutor(Executors.newCachedThreadPool());
+        for (URL url : urlsToCrawl) submitCrawlTask(url);
+        urlsToCrawl.clear();
+    }
+
+    public synchronized void stop() throws InterruptedException {
+        try {
+            saveUncrawled(exec.shutdownNow());
+            if (exec.awaitTermination(TIMEOUT, UNIT))
+                saveUncrawled(exec.getCancelledTasks());
+        } finally {
+            exec = null;
+        }
+    }
+
+    protected abstract List<URL> processPage(URL url);
+
+    private void saveUncrawled(List<Runnable> uncrawled) {
+        for (Runnable task : uncrawled)
+            urlsToCrawl.add(((CrawlTask) task).getPage());
+    }
+
+    private void submitCrawlTask(URL u) {
+        exec.execute(new CrawlTask(u));
+    }
+
+    private class CrawlTask implements Runnable {
+        private final URL url;
+        ...
+        public void run() {
+            for (URL link : processPage(url)) {
+                if (Thread.currentThread().isInterrupted())
+                    return;
+                submitCrawlTask(link);
+            }
+        }
+
+        public URL getPage() { return url; }
+    }
+}
+```
+
+<details>
+<summary>Details</summary>
+
+- Tasks must preserve the interrupted status for tracking to work.
+- There is an unavoidable race: a task may be recorded as cancelled although it completed. This is harmless if tasks are **idempotent** (running twice has the same effect as once).
+
+</details>
+
+### Abnormal Thread Termination
+
+A failed thread in a concurrent program can go unnoticed while the application seems to keep working. This is **thread leakage**.
+
+- The main cause is an uncaught `RuntimeException`.
+- The damage varies: a pool of 49 instead of 50 may be fine; a dead GUI event thread freezes the application.
+
+Threads that run **unknown code** (pool workers, the Swing event thread) should protect themselves with `try-catch` or `try-finally` and report the failure:
+
+```java
+public void run() {
+    Throwable thrown = null;
+    try {
+        while (!isInterrupted())
+            runTask(getTaskFromWorkQueue());
+    } catch (Throwable e) {
+        thrown = e;
+    } finally {
+        threadExited(this, thrown);   // pool may replace the worker
+    }
+}
+```
+
+#### Uncaught Exception Handlers
+
+`UncaughtExceptionHandler` detects a thread dying from an uncaught exception. Without one, the stack trace goes to `System.err`.
+
+```java
+public class UEHLogger implements Thread.UncaughtExceptionHandler {
+    public void uncaughtException(Thread t, Throwable e) {
+        Logger logger = Logger.getAnonymousLogger();
+        logger.log(Level.SEVERE,
+                "Thread terminated with exception: " + t.getName(), e);
+    }
+}
+```
+
+> In long-running applications, give **every thread** a handler that at least logs the exception.
+
+- For pool threads, set the handler through a `ThreadFactory`.
+- To react to a task's failure, wrap the task or override `afterExecute` in `ThreadPoolExecutor`.
+
+| Submitted with | Where an exception goes                                  |
+| -------------- | -------------------------------------------------------- |
+| `execute`      | The uncaught exception handler                           |
+| `submit`       | Stored in the `Future`; `get` throws `ExecutionException` |
+
+### JVM Shutdown
+
+| Kind    | Triggered by                                                               |
+| ------- | -------------------------------------------------------------------------- |
+| Orderly | Last non-daemon thread ends, `System.exit`, `SIGINT` or Ctrl-C             |
+| Abrupt  | `Runtime.halt`, or killing the process (`SIGKILL`); **hooks don't run**    |
+
+```mermaid
+flowchart LR
+    A["Orderly shutdown begins"] --> B["Shutdown hooks run<br/>concurrently"] --> C["JVM halts"]
+```
+
+#### Shutdown Hooks
+
+Hooks are unstarted threads registered with `Runtime.addShutdownHook`. They run in no guaranteed order, while application threads may still be running.
+
+A hook should:
+
+- Be thread-safe and avoid deadlock
+- Assume nothing about application state
+- Finish quickly
+
+```java
+public void start() {
+    Runtime.getRuntime().addShutdownHook(new Thread() {
+        public void run() {
+            try { LogService.this.stop(); }
+            catch (InterruptedException ignored) {}
+        }
+    });
+}
+```
+
+Because hooks run concurrently, one may close a service another needs. Prefer **one hook** that runs all shutdown actions **sequentially, in dependency order**.
+
+#### Daemon Threads
+
+A **daemon thread** doesn't stop the JVM from exiting. New threads inherit the creator's daemon status, so threads started by `main` are normal by default.
+
+When only daemon threads remain, the JVM shuts down and abandons them: no `finally` blocks, no stack unwinding.
+
+- Good for housekeeping, such as expiring entries in an in-memory cache
+- Dangerous for I/O or anything needing cleanup
+
+> Daemon threads are no substitute for managing service lifecycles properly.
+
+#### Finalizers
+
+The garbage collector calls `finalize` to release resources such as files and sockets. Finalizers:
+
+- Give no guarantee of **when or whether** they run
+- Cost performance
+- Need synchronization and are very hard to write correctly
+
+Use `finally` blocks and explicit `close` methods instead. The exception is objects holding resources acquired by native methods.
+
+> **Avoid finalizers.**
+
+### Summary
+
+- Java has no preemptive way to cancel tasks or stop threads
+- **Interruption** is cooperative: you define the cancellation protocol and apply it consistently
+- `FutureTask` and the `Executor` framework simplify cancellable tasks and services
+
+---
+
+*Note added beyond the book: `Thread.stop` no longer works as of Java 20; finalization has been deprecated for removal since Java 18; try-with-resources or `Cleaner` are the modern alternatives. Virtual threads are always daemon threads.*
+
+## Applying Thread Pools
+
+This chapter covers how to size, configure and extend thread pools, the hazards to watch for, and how to parallelize recursive algorithms.
+
+### Tasks and Execution Policies
+
+`Executor` decouples submission from execution, but **not completely**: some tasks only work with certain execution policies.
+
+| Kind of task                 | Why the policy matters                                                  |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| **Dependent** tasks          | Waiting on other tasks can cause liveness failures                      |
+| **Thread-confined** tasks    | They assume a single thread; a larger pool breaks thread safety         |
+| **Response-time-sensitive**  | Long tasks in a small pool delay visible feedback, as in a GUI          |
+| Tasks using **`ThreadLocal`** | Pool threads are reused and replaced; values must not outlive the task |
+
+Pools work best with **homogeneous, independent** tasks. Web, mail and file server requests usually qualify.
+
+> Document any such requirement, so a later change of `Executor` doesn't undermine safety or liveness.
+
+#### Thread Starvation Deadlock
+
+If a pool task waits for another task that is stuck in the queue, and all threads are waiting like this, nothing can progress. In a single-threaded executor this always happens.
+
+```java
+// Don't do this
+public class ThreadDeadlock {
+    ExecutorService exec = Executors.newSingleThreadExecutor();
+
+    public class RenderPageTask implements Callable<String> {
+        public String call() throws Exception {
+            Future<String> header, footer;
+            header = exec.submit(new LoadFileTask("header.html"));
+            footer = exec.submit(new LoadFileTask("footer.html"));
+            String page = renderBody();
+            // Will deadlock: task waits for results of its subtasks
+            return header.get() + page + footer.get();
+        }
+    }
+}
+```
+
+<details>
+<summary>Details</summary>
+
+- Larger pools can deadlock too, if every thread blocks on queued work.
+- Tasks that wait for each other at a barrier can do the same.
+- Pools have **hidden limits**: with 10 JDBC connections, a pool whose tasks each need one behaves like a pool of 10.
+
+</details>
+
+> When tasks are not independent, record the pool size and configuration constraints where the `Executor` is configured.
+
+#### Long-running Tasks
+
+Even without deadlock, long blocking tasks can clog a pool and slow down short ones.
+
+**Mitigation:** use **timed waits** (`Thread.join`, `BlockingQueue.put`, `CountDownLatch.await`, `Selector.select`). On timeout, fail the task or requeue it, freeing the thread. A pool that is often full of blocked tasks may also be too small.
+
+### Sizing Thread Pools
+
+Don't hard-code the size; configure it or compute it from `availableProcessors`.
+
+| Pool size     | Result                                                   |
+| ------------- | -------------------------------------------------------- |
+| **Too big**   | Contention for CPU and memory, possible exhaustion       |
+| **Too small** | Idle processors while work waits                         |
+
+- **Compute-bound tasks:** $N_{cpu} + 1$ threads. The extra one covers page faults and other pauses.
+- **Tasks that block:** use more threads, based on the ratio of wait time to compute time:
+
+$$
+N_{threads} = N_{cpu} \times U_{cpu} \times \left(1 + \frac{W}{C}\right)
+$$
+
+where $U_{cpu}$ is the target CPU utilization (0 to 1) and $W/C$ is wait time over compute time.
+
+*Example:* 8 CPUs, full utilization, 90 ms waiting per 10 ms computing: $8 \times 1 \times (1 + 9) = 80$ threads.
+
+```java
+int N_CPUS = Runtime.getRuntime().availableProcessors();
+```
+
+- Estimate $W/C$ by profiling, or benchmark several sizes.
+- Other limits (memory, file and socket handles, connections): divide the total available by the amount each task needs. This gives an **upper bound**.
+- Very different kinds of tasks deserve **separate pools**.
+
+### Configuring `ThreadPoolExecutor`
+
+It backs the pools returned by `Executors`. Its most general constructor:
+
+```java
+public ThreadPoolExecutor(int corePoolSize,
+                          int maximumPoolSize,
+                          long keepAliveTime,
+                          TimeUnit unit,
+                          BlockingQueue<Runnable> workQueue,
+                          ThreadFactory threadFactory,
+                          RejectedExecutionHandler handler) { ... }
+```
+
+#### Thread Creation and Teardown
+
+| Setting               | Meaning                                                             |
+| --------------------- | ------------------------------------------------------------------- |
+| **Core pool size**    | Target size, kept even when idle                                    |
+| **Maximum pool size** | Upper limit on pool threads                                         |
+| **Keep-alive time**   | How long a thread above core size may stay idle before being removed |
+
+```mermaid
+flowchart TD
+    A["Task submitted"] --> B{"Fewer than core<br/>threads?"}
+    B -- yes --> C["Start a new thread"]
+    B -- no --> D{"Queue accepts<br/>the task?"}
+    D -- yes --> E["Task waits in queue"]
+    D -- no --> F{"Fewer than maximum<br/>threads?"}
+    F -- yes --> C
+    F -- no --> G["Saturation policy"]
+```
+
+| Factory               | Core | Maximum             | Keep-alive             | Queue                 |
+| --------------------- | ---- | ------------------- | ---------------------- | --------------------- |
+| `newFixedThreadPool`  | n    | n                   | None (never times out) | `LinkedBlockingQueue` |
+| `newCachedThreadPool` | 0    | `Integer.MAX_VALUE` | 1 minute               | `SynchronousQueue`    |
+
+<details>
+<summary>Details</summary>
+
+- Core threads start as tasks arrive, unless you call `prestartAllCoreThreads`.
+- A core size of zero with an ordinary queue behaves oddly: threads beyond the first appear only when the queue is full.
+- Since Java 6, `allowCoreThreadTimeOut` lets core threads time out too.
+
+</details>
+
+#### Managing Queued Tasks
+
+A fixed pool limits threads, but requests arriving too fast still pile up in the queue. Response times grow, and memory can run out.
+
+| Queue                   | Examples                                                      | Behavior                                             |
+| ----------------------- | ------------------------------------------------------------- | ---------------------------------------------------- |
+| **Unbounded**           | `LinkedBlockingQueue` (default for fixed and single-thread)   | Can grow without limit                               |
+| **Bounded**             | `ArrayBlockingQueue`, bounded `LinkedBlockingQueue`           | Protects resources; needs a saturation policy        |
+| **Synchronous handoff** | `SynchronousQueue` (cached pool)                              | No queuing: hand to a thread, start one, or reject   |
+
+- Tune queue size and pool size **together**. A large queue with a small pool saves memory and context switching, but may limit throughput.
+- `SynchronousQueue` suits unbounded pools, or cases where rejecting excess tasks is acceptable.
+- FIFO queues start tasks in arrival order; `PriorityBlockingQueue` orders them by priority. It is **unbounded**, despite the book listing it among bounded options.
+
+> `newCachedThreadPool` is a good default. Use a fixed pool when you must limit concurrency, as in a server exposed to overload.
+
+> Bounded pools or queues suit **independent** tasks only. For dependent tasks, use an unbounded pool.
+
+#### Saturation Policies
+
+Used when a bounded queue is full (and the pool is at maximum), or after shutdown. Set with `setRejectedExecutionHandler`.
+
+| Policy                  | Behavior                                                                |
+| ----------------------- | ----------------------------------------------------------------------- |
+| `AbortPolicy` (default) | `execute` throws `RejectedExecutionException`                           |
+| `DiscardPolicy`         | Silently drops the new task                                             |
+| `DiscardOldestPolicy`   | Drops the next task in line, then retries (bad with a priority queue)   |
+| `CallerRunsPolicy`      | The submitting thread runs the task, which **throttles** submission     |
+
+```java
+ThreadPoolExecutor executor
+    = new ThreadPoolExecutor(N_THREADS, N_THREADS,
+        0L, TimeUnit.MILLISECONDS,
+        new LinkedBlockingQueue<Runnable>(CAPACITY));
+executor.setRejectedExecutionHandler(
+    new ThreadPoolExecutor.CallerRunsPolicy());
+```
+
+<details>
+<summary>How caller-runs degrades gracefully</summary>
+
+In a web server, the main thread runs the overflow task, so for a while it neither submits nor calls `accept`. Requests back up in the TCP layer instead. Overload moves outward: pool → queue → application → TCP → client.
+
+</details>
+
+No built-in policy makes `execute` **block**. Use a `Semaphore` with an unbounded queue; set the bound to pool size plus the queued tasks you allow.
+
+```java
+@ThreadSafe
+public class BoundedExecutor {
+    private final Executor exec;
+    private final Semaphore semaphore;
+
+    public BoundedExecutor(Executor exec, int bound) {
+        this.exec = exec;
+        this.semaphore = new Semaphore(bound);
+    }
+
+    public void submitTask(final Runnable command)
+            throws InterruptedException {
+        semaphore.acquire();
+        try {
+            exec.execute(() -> {
+                try {
+                    command.run();
+                } finally {
+                    semaphore.release();
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            semaphore.release();
+        }
+    }
+}
+```
+
+#### Thread Factories
+
+The pool creates every thread through a `ThreadFactory`. The default makes non-daemon threads with no special configuration.
+
+```java
+public interface ThreadFactory {
+    Thread newThread(Runnable r);
+}
+```
+
+Use a custom factory to give threads meaningful names, set an `UncaughtExceptionHandler`, or add logging. Changing priority or daemon status is rarely a good idea.
+
+```java
+public class MyThreadFactory implements ThreadFactory {
+    private final String poolName;
+
+    public MyThreadFactory(String poolName) {
+        this.poolName = poolName;
+    }
+
+    public Thread newThread(Runnable runnable) {
+        return new MyAppThread(runnable, poolName);
+    }
+}
+```
+
+```java
+public class MyAppThread extends Thread {
+    public static final String DEFAULT_NAME = "MyAppThread";
+    private static volatile boolean debugLifecycle = false;
+    private static final AtomicInteger created = new AtomicInteger();
+    private static final AtomicInteger alive = new AtomicInteger();
+    private static final Logger log = Logger.getAnonymousLogger();
+
+    public MyAppThread(Runnable r) { this(r, DEFAULT_NAME); }
+
+    public MyAppThread(Runnable runnable, String name) {
+        super(runnable, name + "-" + created.incrementAndGet());
+        setUncaughtExceptionHandler((t, e) ->
+                log.log(Level.SEVERE,
+                        "UNCAUGHT in thread " + t.getName(), e));
+    }
+
+    @Override
+    public void run() {
+        // Copy debug flag to keep a consistent value throughout
+        boolean debug = debugLifecycle;
+        if (debug) log.log(Level.FINE, "Created " + getName());
+        try {
+            alive.incrementAndGet();
+            super.run();
+        } finally {
+            alive.decrementAndGet();
+            if (debug) log.log(Level.FINE, "Exiting " + getName());
+        }
+    }
+
+    public static int getThreadsCreated() { return created.get(); }
+    public static int getThreadsAlive() { return alive.get(); }
+    public static boolean getDebug() { return debugLifecycle; }
+    public static void setDebug(boolean b) { debugLifecycle = b; }
+}
+```
+
+#### Changing Settings After Construction
+
+Most constructor settings also have setters.
+
+```java
+ExecutorService exec = Executors.newCachedThreadPool();
+if (exec instanceof ThreadPoolExecutor)
+    ((ThreadPoolExecutor) exec).setCorePoolSize(10);
+else
+    throw new AssertionError("Oops, bad assumption");
+```
+
+To stop others changing the policy, wrap the executor with `Executors.unconfigurableExecutorService`. `newSingleThreadExecutor` is already wrapped this way, so nobody can enlarge it and break its no-concurrency promise.
+
+### Extending `ThreadPoolExecutor`
+
+| Hook            | When it runs                             | Notes                                                        |
+| --------------- | ---------------------------------------- | ------------------------------------------------------------ |
+| `beforeExecute` | In the worker, before each task          | If it throws a `RuntimeException`, the task is skipped       |
+| `afterExecute`  | In the worker, after each task           | Runs after normal return or a thrown exception or error      |
+| `terminated`    | Once, after shutdown is complete         | Release resources, log final statistics                      |
+
+*Note: the book says `afterExecute` is skipped when a task ends with an `Error`. Current JDKs do call it.*
+
+**Example:** timing every task. A `ThreadLocal` carries the start time, since both hooks run in the same thread.
+
+```java
+public class TimingThreadPool extends ThreadPoolExecutor {
+    private final ThreadLocal<Long> startTime = new ThreadLocal<>();
+    private final Logger log = Logger.getLogger("TimingThreadPool");
+    private final AtomicLong numTasks = new AtomicLong();
+    private final AtomicLong totalTime = new AtomicLong();
+    ...
+
+    protected void beforeExecute(Thread t, Runnable r) {
+        super.beforeExecute(t, r);
+        log.fine(String.format("Thread %s: start %s", t, r));
+        startTime.set(System.nanoTime());
+    }
+
+    protected void afterExecute(Runnable r, Throwable t) {
+        try {
+            long taskTime = System.nanoTime() - startTime.get();
+            numTasks.incrementAndGet();
+            totalTime.addAndGet(taskTime);
+            log.fine(String.format("Thread %s: end %s, time=%dns",
+                    Thread.currentThread(), r, taskTime));
+        } finally {
+            super.afterExecute(r, t);
+        }
+    }
+
+    protected void terminated() {
+        try {
+            long n = numTasks.get();
+            if (n > 0)
+                log.info(String.format("Terminated: avg time=%dns",
+                        totalTime.get() / n));
+        } finally {
+            super.terminated();
+        }
+    }
+}
+```
+
+### Parallelizing Recursive Algorithms
+
+#### Loops
+
+Independent loop iterations can each become a task.
+
+```java
+void processSequentially(List<Element> elements) {
+    for (Element e : elements)
+        process(e);
+}
+
+void processInParallel(Executor exec, List<Element> elements) {
+    for (final Element e : elements)
+        exec.execute(() -> process(e));
+}
+```
+
+`processInParallel` returns once the tasks are **queued**. To wait for them, use `invokeAll`; to take results as they finish, use a `CompletionService`.
+
+> Parallelize a loop when iterations are **independent** and each does enough work to repay the cost of a task.
+
+#### Tree Recursion
+
+The traversal stays sequential; only the computations run in parallel.
+
+```java
+public <T> void sequentialRecursive(List<Node<T>> nodes,
+                                    Collection<T> results) {
+    for (Node<T> n : nodes) {
+        results.add(n.compute());
+        sequentialRecursive(n.getChildren(), results);
+    }
+}
+
+public <T> void parallelRecursive(final Executor exec,
+                                  List<Node<T>> nodes,
+                                  final Collection<T> results) {
+    for (final Node<T> n : nodes) {
+        exec.execute(() -> results.add(n.compute()));
+        parallelRecursive(exec, n.getChildren(), results);
+    }
+}
+```
+
+`results` must be thread-safe. To wait for all of them, use a private executor:
+
+```java
+public <T> Collection<T> getParallelResults(List<Node<T>> nodes)
+        throws InterruptedException {
+    ExecutorService exec = Executors.newCachedThreadPool();
+    Queue<T> resultQueue = new ConcurrentLinkedQueue<>();
+    parallelRecursive(exec, nodes, resultQueue);
+    exec.shutdown();
+    exec.awaitTermination(Long.MAX_VALUE, TimeUnit.SECONDS);
+    return resultQueue;
+}
+```
+
+### Example: A Puzzle Solver
+
+Find a sequence of moves from a start position to a goal, as in sliding-block puzzles.
+
+```java
+public interface Puzzle<P, M> {
+    P initialPosition();
+    boolean isGoal(P position);
+    Set<M> legalMoves(P position);
+    P move(P position, M move);
+}
+```
+
+Each `Node` links back to the previous one, so the move list can be rebuilt.
+
+```java
+@Immutable
+static class Node<P, M> {
+    final P pos;
+    final M move;
+    final Node<P, M> prev;
+
+    Node(P pos, M move, Node<P, M> prev) { ... }
+
+    List<M> asMoveList() {
+        List<M> solution = new LinkedList<>();
+        for (Node<P, M> n = this; n.move != null; n = n.prev)
+            solution.add(0, n.move);
+        return solution;
+    }
+}
+```
+
+#### Sequential Solver
+
+A depth-first search that remembers visited positions.
+
+```java
+public class SequentialPuzzleSolver<P, M> {
+    private final Puzzle<P, M> puzzle;
+    private final Set<P> seen = new HashSet<>();
+
+    public SequentialPuzzleSolver(Puzzle<P, M> puzzle) {
+        this.puzzle = puzzle;
+    }
+
+    public List<M> solve() {
+        P pos = puzzle.initialPosition();
+        return search(new Node<P, M>(pos, null, null));
+    }
+
+    private List<M> search(Node<P, M> node) {
+        if (!seen.contains(node.pos)) {
+            seen.add(node.pos);
+            if (puzzle.isGoal(node.pos))
+                return node.asMoveList();
+            for (M move : puzzle.legalMoves(node.pos)) {
+                P pos = puzzle.move(node.pos, move);
+                Node<P, M> child = new Node<>(pos, move, node);
+                List<M> result = search(child);
+                if (result != null)
+                    return result;
+            }
+        }
+        return null;
+    }
+}
+```
+
+#### Concurrent Solver
+
+```java
+public class ConcurrentPuzzleSolver<P, M> {
+    private final Puzzle<P, M> puzzle;
+    private final ExecutorService exec;
+    private final ConcurrentMap<P, Boolean> seen;
+    final ValueLatch<Node<P, M>> solution = new ValueLatch<>();
+    ...
+
+    public List<M> solve() throws InterruptedException {
+        try {
+            P p = puzzle.initialPosition();
+            exec.execute(newTask(p, null, null));
+            // block until solution found
+            Node<P, M> solnNode = solution.getValue();
+            return (solnNode == null) ? null : solnNode.asMoveList();
+        } finally {
+            exec.shutdown();
+        }
+    }
+
+    protected Runnable newTask(P p, M m, Node<P, M> n) {
+        return new SolverTask(p, m, n);
+    }
+
+    class SolverTask extends Node<P, M> implements Runnable {
+        ...
+        public void run() {
+            if (solution.isSet()
+                    || seen.putIfAbsent(pos, true) != null)
+                return;   // already solved, or position already seen
+            if (puzzle.isGoal(pos))
+                solution.setValue(this);
+            else
+                for (M m : puzzle.legalMoves(pos))
+                    exec.execute(newTask(puzzle.move(pos, m), m, this));
+        }
+    }
+}
+```
+
+A **result-bearing latch** keeps only the first solution:
+
+```java
+@ThreadSafe
+public class ValueLatch<T> {
+    @GuardedBy("this") private T value = null;
+    private final CountDownLatch done = new CountDownLatch(1);
+
+    public boolean isSet() {
+        return done.getCount() == 0;
+    }
+
+    public synchronized void setValue(T newValue) {
+        if (!isSet()) {
+            value = newValue;
+            done.countDown();
+        }
+    }
+
+    public T getValue() throws InterruptedException {
+        done.await();
+        synchronized (this) {
+            return value;
+        }
+    }
+}
+```
+
+<details>
+<summary>Design notes</summary>
+
+- `putIfAbsent` checks and records a position **atomically**.
+- The pool's work queue holds the search state instead of the call stack. The search is roughly **breadth-first**, so it avoids stack overflow but can still run out of memory.
+- After `shutdown`, tasks still running may submit more. Set the rejection handler to **discard** them.
+
+</details>
+
+#### Detecting No Solution
+
+The solver above waits **forever** if there is no solution. Count the active tasks, and set `null` when the count reaches zero.
+
+```java
+public class PuzzleSolver<P, M> extends ConcurrentPuzzleSolver<P, M> {
+    ...
+    private final AtomicInteger taskCount = new AtomicInteger(0);
+
+    protected Runnable newTask(P p, M m, Node<P, M> n) {
+        return new CountingSolverTask(p, m, n);
+    }
+
+    class CountingSolverTask extends SolverTask {
+        CountingSolverTask(P pos, M move, Node<P, M> prev) {
+            super(pos, move, prev);
+            taskCount.incrementAndGet();
+        }
+
+        public void run() {
+            try {
+                super.run();
+            } finally {
+                if (taskCount.decrementAndGet() == 0)
+                    solution.setValue(null);
+            }
+        }
+    }
+}
+```
+
+Other ways to stop: a time limit (a timed `getValue`), a cap on positions searched, or cancellation by the client.
+
+### Summary
+
+- Some tasks **require** or **rule out** certain execution policies
+- Size pools from CPU count, wait-to-compute ratio and other resource limits
+- Choose pool size, queue and saturation policy together
+- `ThreadFactory` and execution hooks add naming, logging and statistics
+- Independent loop and recursive work can run in parallel
+
+---
+
+*Note added beyond the book: Java 7 added the fork/join framework, often a better fit for recursive parallelism. Virtual threads (Java 21) should not be pooled; use `Executors.newVirtualThreadPerTaskExecutor()` and limit scarce resources with a `Semaphore`. `privilegedThreadFactory` has been deprecated for removal since Java 17.*
+
+## Testing Concurrent Programs
+
+Concurrent programs are **non-deterministic**, so failures may be rare and hard to reproduce. Tests must be more extensive and run longer than sequential tests.
+
+| Test kind       | Checks                              | Challenge                                                   |
+| --------------- | ----------------------------------- | ----------------------------------------------------------- |
+| **Safety**      | Nothing bad happens (invariants)    | The check itself can race, or hide the bug                  |
+| **Liveness**    | Something good eventually happens   | Is it blocked, or just slow? How long should you wait?      |
+| **Performance** | Good things happen quickly enough   | Measurements are easy to distort                            |
+
+Performance is measured as:
+
+- **Throughput:** rate at which tasks complete
+- **Responsiveness (latency):** delay from request to completion
+- **Scalability:** how throughput improves with more resources, usually CPUs
+
+> Test code can change timing and mask bugs. Bugs that vanish when you add test code are called **Heisenbugs**.
+
+### Testing for Correctness
+
+Start as for a sequential class: find the **invariants** and **post-conditions** you can check mechanically. The running example is a bounded buffer controlled by two semaphores.
+
+```java
+@ThreadSafe
+public class BoundedBuffer<E> {
+    private final Semaphore availableItems, availableSpaces;
+    @GuardedBy("this") private final E[] items;
+    @GuardedBy("this") private int putPosition = 0, takePosition = 0;
+
+    @SuppressWarnings("unchecked")
+    public BoundedBuffer(int capacity) {
+        availableItems = new Semaphore(0);
+        availableSpaces = new Semaphore(capacity);
+        items = (E[]) new Object[capacity];
+    }
+
+    public boolean isEmpty() {
+        return availableItems.availablePermits() == 0;
+    }
+
+    public boolean isFull() {
+        return availableSpaces.availablePermits() == 0;
+    }
+
+    public void put(E x) throws InterruptedException {
+        availableSpaces.acquire();
+        doInsert(x);
+        availableItems.release();
+    }
+
+    public E take() throws InterruptedException {
+        availableItems.acquire();
+        E item = doExtract();
+        availableSpaces.release();
+        return item;
+    }
+
+    private synchronized void doInsert(E x) {
+        int i = putPosition;
+        items[i] = x;
+        putPosition = (++i == items.length) ? 0 : i;
+    }
+
+    private synchronized E doExtract() {
+        int i = takePosition;
+        E x = items[i];
+        items[i] = null;
+        takePosition = (++i == items.length) ? 0 : i;
+        return x;
+    }
+}
+```
+
+*In real code, use `ArrayBlockingQueue` or `LinkedBlockingQueue`.*
+
+#### Basic Unit Tests
+
+Run sequential tests first. They reveal problems that have nothing to do with concurrency.
+
+```java
+class BoundedBufferTest extends TestCase {
+    void testIsEmptyWhenConstructed() {
+        BoundedBuffer<Integer> bb = new BoundedBuffer<>(10);
+        assertTrue(bb.isEmpty());
+        assertFalse(bb.isFull());
+    }
+
+    void testIsFullAfterPuts() throws InterruptedException {
+        BoundedBuffer<Integer> bb = new BoundedBuffer<>(10);
+        for (int i = 0; i < 10; i++)
+            bb.put(i);
+        assertTrue(bb.isFull());
+        assertFalse(bb.isEmpty());
+    }
+}
+```
+
+#### Testing Blocking Operations
+
+A test of a blocking method succeeds only if the thread **does not proceed**:
+
+1. Start the blocking call in another thread
+2. Wait long enough for it to block
+3. Interrupt it
+4. `join` with a timeout and check that the thread has ended
+
+```java
+void testTakeBlocksWhenEmpty() {
+    final BoundedBuffer<Integer> bb = new BoundedBuffer<>(10);
+    final AtomicBoolean returned = new AtomicBoolean(false);
+    Thread taker = new Thread() {
+        public void run() {
+            try {
+                bb.take();
+                returned.set(true);   // getting here is an error
+            } catch (InterruptedException success) { }
+        }
+    };
+    try {
+        taker.start();
+        Thread.sleep(LOCKUP_DETECT_TIMEOUT);
+        taker.interrupt();
+        taker.join(LOCKUP_DETECT_TIMEOUT);
+        assertFalse(taker.isAlive());
+        assertFalse(returned.get());
+    } catch (Exception unexpected) {
+        fail();
+    }
+}
+```
+
+*Note: the book calls `fail()` inside the taker thread. That doesn't fail the test, because the error stays in that thread, so this version records a flag and checks it in the test thread.*
+
+- Test frameworks don't track helper threads; **pass failures back** to the test thread.
+- Don't rely on `Thread.getState` to confirm blocking. A blocked thread need not be in a waiting state. Use it only for debugging.
+
+#### Testing Safety
+
+The tests above won't find data races. For that, many threads must `put` and `take` at once.
+
+> Find properties that are **easy to check**, likely to fail if something is wrong, and that need **no extra synchronization**.
+
+For producer-consumer classes, verify that everything put in comes out, and nothing else:
+
+| Scenario                    | Checksum to use                                  |
+| --------------------------- | ------------------------------------------------ |
+| One producer, one consumer  | Order-**sensitive**, so order is checked too     |
+| Many producers or consumers | Order-**insensitive** (addition or XOR)          |
+
+Test data should be **unguessable**, or the compiler may precompute results. Shared random number generators add synchronization, so give each thread a cheap one:
+
+```java
+static int xorShift(int y) {
+    y ^= (y << 6);
+    y ^= (y >>> 21);
+    y ^= (y << 7);
+    return y;
+}
+```
+
+The producer-consumer test:
+
+```java
+public class PutTakeTest {
+    private static final ExecutorService pool
+            = Executors.newCachedThreadPool();
+    private final AtomicInteger putSum = new AtomicInteger(0);
+    private final AtomicInteger takeSum = new AtomicInteger(0);
+    private final CyclicBarrier barrier;
+    private final BoundedBuffer<Integer> bb;
+    private final int nTrials, nPairs;
+
+    public static void main(String[] args) {
+        new PutTakeTest(10, 10, 100000).test();   // sample parameters
+        pool.shutdown();
+    }
+
+    PutTakeTest(int capacity, int npairs, int ntrials) {
+        this.bb = new BoundedBuffer<>(capacity);
+        this.nTrials = ntrials;
+        this.nPairs = npairs;
+        this.barrier = new CyclicBarrier(npairs * 2 + 1);
+    }
+
+    void test() {
+        try {
+            for (int i = 0; i < nPairs; i++) {
+                pool.execute(new Producer());
+                pool.execute(new Consumer());
+            }
+            barrier.await();   // wait for all threads to be ready
+            barrier.await();   // wait for all threads to finish
+            assertEquals(putSum.get(), takeSum.get());
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    class Producer implements Runnable {
+        public void run() {
+            try {
+                int seed = (this.hashCode() ^ (int) System.nanoTime());
+                int sum = 0;
+                barrier.await();
+                for (int i = nTrials; i > 0; --i) {
+                    bb.put(seed);
+                    sum += seed;
+                    seed = xorShift(seed);
+                }
+                putSum.getAndAdd(sum);
+                barrier.await();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        }
+    }
+
+    class Consumer implements Runnable {
+        public void run() {
+            try {
+                barrier.await();
+                int sum = 0;
+                for (int i = nTrials; i > 0; --i) {
+                    sum += bb.take();
+                }
+                takeSum.getAndAdd(sum);
+                barrier.await();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        }
+    }
+}
+```
+
+<details>
+<summary>Techniques used</summary>
+
+- **Per-thread checksums**, combined at the end, to avoid added contention.
+- A **`CyclicBarrier`** so all threads are running before work starts. Otherwise early threads may finish before later ones begin.
+- **Deterministic termination:** equal numbers of producers and consumers, each handling the same number of items.
+- Such tests quickly catch errors such as `doInsert` and `doExtract` not being `synchronized`.
+- A bug may stop the test from ever finishing, so set a **test timeout**.
+
+</details>
+
+> Run on **multiprocessor** systems with **more active threads than CPUs**, to get less predictable interleavings.
+
+#### Testing Resource Management
+
+A class should also not **leak** memory, threads, handles or connections. For a bounded buffer, preventing exhaustion is the whole point.
+
+Take a heap snapshot, fill and empty the buffer, then compare:
+
+```java
+class Big { double[] data = new double[100000]; }
+
+void testLeak() throws InterruptedException {
+    BoundedBuffer<Big> bb = new BoundedBuffer<>(CAPACITY);
+    int heapSize1 = /* snapshot heap */ ;
+    for (int i = 0; i < CAPACITY; i++)
+        bb.put(new Big());
+    for (int i = 0; i < CAPACITY; i++)
+        bb.take();
+    int heapSize2 = /* snapshot heap */ ;
+    assertTrue(Math.abs(heapSize1 - heapSize2) < THRESHOLD);
+}
+```
+
+If `doExtract` didn't set `items[i] = null`, the second snapshot would be much larger.
+
+#### Using Callbacks
+
+Callbacks into your code are good places to check invariants. A `ThreadFactory` can count the threads a pool creates:
+
+```java
+class TestingThreadFactory implements ThreadFactory {
+    public final AtomicInteger numCreated = new AtomicInteger();
+    private final ThreadFactory factory
+            = Executors.defaultThreadFactory();
+
+    public Thread newThread(Runnable r) {
+        numCreated.incrementAndGet();
+        return factory.newThread(r);
+    }
+}
+```
+
+Long-running tasks keep the pool busy long enough to check that it expands:
+
+```java
+public void testPoolExpansion() throws InterruptedException {
+    int MAX_SIZE = 10;
+    ExecutorService exec =
+            Executors.newFixedThreadPool(MAX_SIZE, threadFactory);
+
+    for (int i = 0; i < 10 * MAX_SIZE; i++)
+        exec.execute(() -> {
+            try {
+                Thread.sleep(Long.MAX_VALUE);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    for (int i = 0;
+         i < 20 && threadFactory.numCreated.get() < MAX_SIZE;
+         i++)
+        Thread.sleep(100);
+    assertEquals(MAX_SIZE, threadFactory.numCreated.get());
+    exec.shutdownNow();
+}
+```
+
+*Note: here `threadFactory` is a `TestingThreadFactory` field. The book's listing doesn't pass it to the pool, so its count would stay at zero.*
+
+#### Generating More Interleavings
+
+- Test on systems with different CPU counts, operating systems and processor architectures.
+- Call `Thread.yield` in the middle of operations on shared state, to encourage context switches. The JVM may ignore it; a short sleep is slower but more reliable.
+
+```java
+public synchronized void transferCredits(Account from, Account to,
+                                         int amount) {
+    from.setBalance(from.getBalance() - amount);
+    if (random.nextInt(1000) > THRESHOLD)
+        Thread.yield();   // invariant is broken at this point
+    to.setBalance(to.getBalance() + amount);
+}
+```
+
+### Testing for Performance
+
+Performance tests measure **realistic usage scenarios**. Include some correctness checks, so you don't measure broken code. They also help choose sizes, such as thread counts and buffer capacities.
+
+#### Adding Timing
+
+Time the whole run and divide by the number of operations. A **barrier action** records the start and end.
+
+```java
+public class BarrierTimer implements Runnable {
+    private boolean started;
+    private long startTime, endTime;
+
+    public synchronized void run() {
+        long t = System.nanoTime();
+        if (!started) {
+            started = true;
+            startTime = t;
+        } else
+            endTime = t;
+    }
+
+    public synchronized void clear() {
+        started = false;
+    }
+
+    public synchronized long getTime() {
+        return endTime - startTime;
+    }
+}
+```
+
+`TimedPutTakeTest` is `PutTakeTest` with this timer:
+
+```java
+// in the constructor
+this.timer = new BarrierTimer();
+this.barrier = new CyclicBarrier(npairs * 2 + 1, timer);
+
+public void test() {
+    try {
+        timer.clear();
+        for (int i = 0; i < nPairs; i++) {
+            pool.execute(new Producer());
+            pool.execute(new Consumer());
+        }
+        barrier.await();
+        barrier.await();
+        long nsPerItem = timer.getTime() / (nPairs * (long) nTrials);
+        System.out.print("Throughput: " + nsPerItem + " ns/item");
+        assertEquals(putSum.get(), takeSum.get());
+    } catch (Exception e) {
+        throw new RuntimeException(e);
+    }
+}
+```
+
+The driver tries several capacities and thread counts, running each twice:
+
+```java
+public static void main(String[] args) throws Exception {
+    int tpt = 100000;   // trials per thread
+    for (int cap = 1; cap <= 1000; cap *= 10) {
+        System.out.println("Capacity: " + cap);
+        for (int pairs = 1; pairs <= 128; pairs *= 2) {
+            TimedPutTakeTest t = new TimedPutTakeTest(cap, pairs, tpt);
+            System.out.print("Pairs: " + pairs + "\t");
+            t.test();
+            System.out.print("\t");
+            Thread.sleep(1000);
+            t.test();
+            System.out.println();
+            Thread.sleep(1000);
+        }
+    }
+    pool.shutdown();
+}
+```
+
+Findings on the authors' 4-way machine:
+
+- A capacity of **1** gives very poor throughput, since threads block constantly.
+- A capacity of **10** is far better; larger sizes give diminishing returns.
+- Many more threads hurt only slightly here, because the threads do almost no real work. Don't assume this for a real application.
+
+#### Comparing Algorithms
+
+`BoundedBuffer` is much slower than the library queues, because each operation has several points of contention.
+
+| Implementation        | Observed in the book's test (256 elements)                          |
+| --------------------- | ------------------------------------------------------------------- |
+| `LinkedBlockingQueue` | Scales best: head and tail are updated independently                |
+| `ArrayBlockingQueue`  | In between                                                          |
+| `BoundedBuffer`       | Slowest                                                             |
+
+> Allocating more can still **scale better** if it reduces contention.
+
+#### Measuring Responsiveness
+
+Sometimes **variance** matters more than the average: "what share of operations finish within 100 ms?" Plot a **histogram** of completion times. Time small batches, since a single operation may be shorter than the timer can resolve.
+
+| Semaphores (buffer of 1000) | Throughput  | Variance                        |
+| --------------------------- | ----------- | ------------------------------- |
+| Non-fair (default)          | Much higher | High: 104 to 8,714 ms           |
+| Fair                        | Much lower  | Low: 38,194 to 38,207 ms        |
+
+With a buffer of 1, threads block constantly anyway, so fair and non-fair perform about the same.
+
+### Performance Testing Pitfalls
+
+| Pitfall                   | Problem                                                    | Remedy                                                                 |
+| ------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **Garbage collection**    | A collection may or may not fall inside the measured run   | Run long enough to include many collections (check with `-verbose:gc`) |
+| **Dynamic compilation**   | Timing mixes interpreting, compiling and compiled code     | Warm up first, or run for minutes (check with `-XX:+PrintCompilation`) |
+| **Unrealistic code paths** | The JIT optimizes for what the test does                  | Cover realistic paths; mix in multithreaded use                        |
+| **Unrealistic contention** | Too much or too little changes the results                | Include realistic thread-local work                                    |
+| **Dead code elimination** | The compiler removes work whose result is unused           | Use every result, and make inputs unguessable                          |
+
+- Repeat runs in one JVM, discard the first group, and investigate if the rest disagree.
+- Pause between **unrelated** trials so JVM background work can finish.
+
+A cheap way to "use" a result without real I/O:
+
+```java
+if (foo.x.hashCode() == System.nanoTime())
+    System.out.print(" ");
+```
+
+### Complementary Approaches
+
+Testing can't find every bug. The goal is **confidence**, so combine methods.
+
+#### Code Review
+
+Have someone other than the author review concurrent code. Experts often spot races that tests miss. Review also improves comments. It doesn't replace testing.
+
+#### Static Analysis
+
+Tools such as FindBugs find known bug patterns without running the code. Their warnings need human judgment.
+
+| Bug pattern                     | Problem                                                  |
+| ------------------------------- | -------------------------------------------------------- |
+| Inconsistent synchronization    | A field is not always accessed with its lock             |
+| Calling `Thread.run`            | Usually `start` was meant                                |
+| Unreleased lock                 | Missing `unlock` in `finally`                            |
+| Empty `synchronized` block      | Usually a misunderstanding                               |
+| Double-checked locking          | Broken without `volatile`                                |
+| Starting a thread in a constructor | `this` can escape                                     |
+| Notification errors             | `notify` without any state change                        |
+| Condition wait errors           | `wait`/`await` without the lock, a loop or a predicate   |
+| Misuse of `Lock` or `Condition` | `synchronized(lock)`, or `wait` instead of `await`       |
+| Sleeping or waiting with a lock | Blocks other threads                                     |
+| Spin loops                      | Waste CPU; may never end if the field isn't `volatile`   |
+
+#### Aspect-oriented Techniques
+
+Of limited use for concurrency, but aspects can assert rules such as "Swing methods run only on the event thread".
+
+#### Profilers and Monitoring
+
+Profilers show a timeline of thread states and CPU use, though they disturb timing. Through JMX, `ThreadInfo` shows what a thread is blocked on and, with contention monitoring enabled, how often and how long it has waited.
+
+### Summary
+
+- Concurrency failures are **rare and timing-dependent**, and test code can hide them
+- Test safety with many threads and cheap, order-insensitive checksums
+- Benchmarks are distorted by garbage collection, compilation and optimization
+- Combine tests, code review and static analysis
+
+---
+
+*Note added beyond the book: use JMH for benchmarks and jcstress for concurrency stress tests. SpotBugs is the successor to FindBugs. Double-checked locking is correct since Java 5 if the field is `volatile`.*
+
