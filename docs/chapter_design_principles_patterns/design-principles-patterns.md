@@ -134,6 +134,28 @@ As designed above, the `AreaCalculator` class violates the Single-responsibility
 1. **Calculation:** It calculates the areas of the shapes in its `sum()` method.
 2. **Presentation:** It formats the result in its `output()` method. Supporting additional formats, such as HTML or JSON, would require modifying this class.
 
+```{mermaid}
+:caption: SRP violated: one class calculates and formats
+
+classDiagram
+    direction TB
+    class AreaCalculator {
+        -List~Object~ shapes
+        +sum() double
+        +output() String
+    }
+    class Square {
+        -double length
+        +getLength() double
+    }
+    class Circle {
+        -double radius
+        +getRadius() double
+    }
+    AreaCalculator ..> Square : instanceof
+    AreaCalculator ..> Circle : instanceof
+```
+
 To apply SRP, move the presentation logic from the `output()` method into a separate class named `Outputter`:
 
 ```java
@@ -262,6 +284,38 @@ class AreaCalculator {
 
 The remainder of the code is unchanged.
 
+```{mermaid}
+:caption: SRP applied: one job per class
+
+classDiagram
+    direction TB
+    class AreaCalculator {
+        -List~Object~ shapes
+        +sum() double
+    }
+    class Outputter {
+        +json(double value) String
+        +html(double value) String
+    }
+    class Square {
+        -double length
+        +getLength() double
+        +area() double
+    }
+    class Circle {
+        -double radius
+        +getRadius() double
+        +area() double
+    }
+    class SRPApplied {
+        +main(String[] args)$ void
+    }
+    SRPApplied ..> AreaCalculator : uses
+    SRPApplied ..> Outputter : uses
+    AreaCalculator ..> Square : instanceof
+    AreaCalculator ..> Circle : instanceof
+```
+
 ## O - Open-closed Principle
 
 The **Open-closed Principle (OCP)** states:
@@ -297,6 +351,25 @@ class AreaCalculator {
 ```
 
 Suppose a user wants to include additional shapes, such as triangles, pentagons, and hexagons, in the total. Each new shape would require editing this class and adding another `if`/`else` branch, which violates the Open-closed Principle. Until that edit is made, the `else` branch rejects the new shape at runtime.
+
+```{mermaid}
+:caption: OCP violated: every new shape edits AreaCalculator
+
+classDiagram
+    direction TB
+    class AreaCalculator {
+        -List~Object~ shapes
+        +sum() double
+    }
+    class Square {
+        +area() double
+    }
+    class Circle {
+        +area() double
+    }
+    AreaCalculator ..> Square : if instanceof
+    AreaCalculator ..> Circle : else if instanceof
+```
 
 Instead, the calculator should iterate over the shapes without using `if`/`else` statements to determine the type of each one.
 A `Shape` interface makes this possible by allowing all shapes to be treated uniformly.
@@ -451,6 +524,42 @@ The program produces the following output:
 
 With these changes, the design satisfies the Open-closed Principle.
 
+```{mermaid}
+:caption: OCP applied: extend by adding a Shape
+
+classDiagram
+    direction TB
+    class Shape {
+        <<interface>>
+        +area() double
+    }
+    class AreaCalculator {
+        -List~Shape~ shapes
+        +sum() double
+    }
+    class Square {
+        -double length
+        +getLength() double
+        +area() double
+    }
+    class Circle {
+        -double radius
+        +getRadius() double
+        +area() double
+    }
+    class Rectangle {
+        -double length
+        -double width
+        +getLength() double
+        +getWidth() double
+        +area() double
+    }
+    AreaCalculator o-- Shape : shapes
+    Shape <|.. Square
+    Shape <|.. Circle
+    Shape <|.. Rectangle
+```
+
 ## L - Liskov Substitution Principle
 
 The **Liskov Substitution Principle (LSP)** states:
@@ -477,6 +586,31 @@ class Line implements Shape {
 
 This code compiles, but `calculator.sum()` fails at runtime as soon as the list contains a `Line`. Therefore, `Line` is not a valid substitute for `Shape`.
 Running the following `main` method with a `Line` object throws an exception:
+
+```{mermaid}
+:caption: LSP violated: Line cannot provide an area
+
+classDiagram
+    direction TB
+    class Shape {
+        <<interface>>
+        +area() double
+    }
+    class AreaCalculator {
+        -List~Shape~ shapes
+        +sum() double
+    }
+    AreaCalculator o-- Shape : shapes
+    Shape <|.. Rectangle
+    Shape <|.. Circle
+    Shape <|.. Square
+    Shape <|.. Line
+    class Line {
+        -double length
+        +area() double
+    }
+    note for Line "area() throws UnsupportedOperationException"
+```
 
 ```java
 public class LSPNotApplied {
@@ -636,6 +770,30 @@ The program produces the following output:
 
 This design satisfies the Liskov Substitution Principle.
 
+```{mermaid}
+:caption: LSP applied: only ShapeWithArea promises an area
+
+classDiagram
+    direction TB
+    class Shape {
+        <<interface>>
+    }
+    class ShapeWithArea {
+        <<interface>>
+        +area() double
+    }
+    class AreaCalculator {
+        -List~ShapeWithArea~ shapes
+        +sum() double
+    }
+    Shape <|-- ShapeWithArea
+    Shape <|.. Line
+    ShapeWithArea <|.. Rectangle
+    ShapeWithArea <|.. Circle
+    ShapeWithArea <|.. Square
+    AreaCalculator o-- ShapeWithArea : shapes
+```
+
 ```{note}
 Splitting an interface so that implementers are never forced to provide behavior they cannot honor is also the idea behind the next principle, the Interface Segregation Principle. Another classic LSP violation is a `Square` that extends a mutable `Rectangle` and breaks the expectation that width and height can be set independently.
 ```
@@ -659,6 +817,32 @@ interface Shape {
 ```
 
 This violates the Interface Segregation Principle: the `Square` and `Circle` classes have no volume, yet they are forced to implement a method that they do not use.
+
+```{mermaid}
+:caption: ISP violated: flat shapes are forced to implement volume()
+
+classDiagram
+    direction TB
+    class Shape {
+        <<interface>>
+        +area() double
+        +volume() double
+    }
+    class Square {
+        -double length
+        +area() double
+        +volume() double
+    }
+    class Circle {
+        -double radius
+        +area() double
+        +volume() double
+    }
+    Shape <|.. Square
+    Shape <|.. Circle
+    note for Square "volume() returns a meaningless 0"
+    note for Circle "volume() returns a meaningless 0"
+```
 
 ```java
 class Square implements Shape {
@@ -794,6 +978,40 @@ shape in the list has an area. Its `sum()` method calculates their total area.
 Similarly, a new `VolumeCalculator` class accepts only a list of `ShapeWithVolume` objects, which guarantees that every
 shape in the list has a volume. Its `sum()` method calculates their total volume.
 
+```{mermaid}
+:caption: ISP applied: one small interface per capability
+
+classDiagram
+    direction TB
+    class Shape {
+        <<interface>>
+    }
+    class ShapeWithArea {
+        <<interface>>
+        +area() double
+    }
+    class ShapeWithVolume {
+        <<interface>>
+        +volume() double
+    }
+    class AreaCalculator {
+        +sum() double
+    }
+    class VolumeCalculator {
+        +sum() double
+    }
+    AreaCalculator o-- ShapeWithArea : shapes
+    VolumeCalculator o-- ShapeWithVolume : shapes
+    Shape <|-- ShapeWithArea
+    Shape <|-- ShapeWithVolume
+    ShapeWithArea <|.. Square
+    ShapeWithArea <|.. Circle
+    ShapeWithArea <|.. Cuboid
+    ShapeWithArea <|.. Sphere
+    ShapeWithVolume <|.. Cuboid
+    ShapeWithVolume <|.. Sphere
+```
+
 ```java
 class VolumeCalculator {
     private final List<ShapeWithVolume> shapes;
@@ -872,6 +1090,29 @@ The **Dependency Inversion Principle (DIP)** states:
 This principle promotes loose coupling.
 
 Consider a high-level class that produces a report, `ReportGenerator`, which depends directly on three low-level classes: `AreaCalculator`, `VolumeCalculator`, and `Outputter`.
+
+```{mermaid}
+:caption: DIP violated: ReportGenerator depends on concrete classes
+
+classDiagram
+    direction TB
+    class ReportGenerator {
+        +generateHtml() String
+    }
+    class AreaCalculator {
+        +sum() double
+    }
+    class VolumeCalculator {
+        +sum() double
+    }
+    class Outputter {
+        +json(double areaSum, double volumeSum) String
+        +html(double areaSum, double volumeSum) String
+    }
+    ReportGenerator --> AreaCalculator
+    ReportGenerator --> VolumeCalculator
+    ReportGenerator --> Outputter
+```
 
 ```java
 class ReportGenerator {
@@ -1086,3 +1327,30 @@ The program produces the following output:
 ```
 
 This design makes the system more flexible and easier to test (for example, by injecting a mock `Outputter`), and it adheres to both the Dependency Inversion Principle and the Open-closed Principle.
+
+```{mermaid}
+:caption: DIP applied: both levels depend on abstractions
+
+classDiagram
+    direction TB
+    class ReportGenerator {
+        -Map~String, SumCalculator~ calculators
+        -Outputter outputter
+        +generate() String
+    }
+    class SumCalculator {
+        <<interface>>
+        +sum() double
+    }
+    class Outputter {
+        <<interface>>
+        +format(Map~String, Double~ results) String
+    }
+    ReportGenerator o-- SumCalculator : calculators
+    ReportGenerator --> Outputter : outputter
+    SumCalculator <|.. AreaCalculator
+    SumCalculator <|.. VolumeCalculator
+    Outputter <|.. JsonOutputter
+    Outputter <|.. HtmlOutputter
+    Outputter <|.. XmlOutputter
+```
