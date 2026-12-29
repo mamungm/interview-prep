@@ -115,6 +115,8 @@ Code is **thread-safe** if it behaves correctly when multiple threads run it, ho
 
 **Not thread-safe:**
 
+Two threads, **A** and **B**, increment a shared `value` at nearly the same time.
+
 ```java
 public class Counter {
     private int count = 0;
@@ -127,14 +129,28 @@ public class Counter {
 
 ```mermaid
 flowchart LR
-    LA["A"] ~~~ A1["value → 9"] --> A2["9 + 1 → 10"] --> A3["value = 10"]
-    LB["B"] ~~~ S[" "] --> B1["value → 9"] --> B2["9 + 1 → 10"] --> B3["value = 10"]
+    LA["A"] ~~~ A1["count → 9"] --> A2["9 + 1 → 10"] --> A3["count = 10"]
+    LB["B"] ~~~ S[" "] --> B1["count → 9"] --> B2["9 + 1 → 10"] --> B3["count = 10"]
 
     classDef label fill:none,stroke:none,font-weight:bold
     classDef blank fill:none,stroke:none
     class LA,LB label
     class S blank
 ```
+
+## What happens
+
+1. Thread A reads `count` as 9.
+2. Thread B also reads 9, before A has written its result.
+3. Both threads add 1 and get 10.
+4. Both write 10 back to `count`.
+
+**Expected:** 11
+**Actual:** 10, so one update is lost.
+
+## Why
+
+`count++` looks like a single operation, but it is three: **read, modify, write**. Another thread can run between these steps.
 
 **Thread-safe:**
 
@@ -805,7 +821,88 @@ class LifecycleWebServer {
 - `shutdownNow()` can't force threads to stop; tasks must respond to interruption.
 - Since Java 19, `ExecutorService` is `AutoCloseable`, so try-with-resources shuts it down and waits.
 
-### Result-Bearing Tasks: `Callable` and `Future`
+### Delayed and Periodic Tasks
+
+- **`Timer`:** runs **deferred** and **periodic** tasks, but has drawbacks.
+- **Replacement:** use `ScheduledThreadPoolExecutor` instead.
+- **How to create it:**
+  - its constructor
+  - the `newScheduledThreadPool` factory method
+
+**Timer's Single-Thread Limitation**
+
+- **Cause:** `Timer` uses **one thread** for all tasks, so a slow task can upset the timing of others.
+- **Example:** a task due every 10 ms is held up by a 40 ms task. The result depends on its scheduling:
+  - **Fixed rate:** it runs 4 times in quick succession.
+  - **Fixed delay:** it misses 4 runs.
+- **Solution:** scheduled thread pools can use **multiple threads** for deferred and periodic tasks.
+
+**Timer's Exception Problem**
+
+- **Cause:** `Timer` does not catch **unchecked exceptions** thrown by a `TimerTask`.
+- **Effect:** the timer thread **terminates** and is not restarted. `Timer` wrongly assumes it was cancelled.
+- **Result:**
+  - scheduled tasks that have not run yet never run
+  - new tasks cannot be scheduled
+- **Name:** this is called **thread leakage** (see Section 7.3 for ways to avoid it).
+
+**The `OutOfTime` Example**
+
+```java
+public class OutOfTime {
+    public static void main(String[] args) throws Exception {
+        Timer timer = new Timer();
+        timer.schedule(new ThrowTask(), 1);
+        SECONDS.sleep(1);
+        timer.schedule(new ThrowTask(), 1);
+        SECONDS.sleep(5);
+    }
+    static class ThrowTask extends TimerTask {
+        public void run() { throw new RuntimeException(); }
+    }
+}
+```
+
+- **Shows:** how one failed task also affects the next caller that submits a task.
+- **Expected:** the program runs for 6 seconds and exits.
+- **Actual:** it terminates after 1 second with `IllegalStateException: Timer already cancelled`.
+- **Recommendation:** `ScheduledThreadPoolExecutor` handles ill-behaved tasks properly, so there is little reason to use `Timer` in Java 5.0 or later.
+
+**Building Your Own Scheduler with `DelayQueue`**
+
+- **What it is:** a `BlockingQueue` that provides the scheduling functionality of `ScheduledThreadPoolExecutor`.
+- **Holds:** `Delayed` objects, each with a delay time.
+- **Taking elements:** only after their delay has expired.
+- **Order:** elements are returned by their delay time.
+
+### Finding Exploitable Parallelism
+
+The **Executor framework** makes it easy to choose an **execution policy**, but each task must first be expressed as a `Runnable`. In most server applications the natural task is a single client request. The boundaries are often less obvious in desktop applications, and some servers, such as database servers, can also run work in parallel **within** one request.
+
+To explore this, the section builds several versions of a browser's **page renderer**, each with a different degree of concurrency. The renderer turns an HTML page into an **image buffer**, and for simplicity the page is assumed to contain only marked-up text and images with preset dimensions and URLs.
+
+#### Example: Sequential Page Renderer
+
+The simplest renderer processes the HTML document **sequentially**, drawing text as it is encountered and fetching and drawing each image when its reference appears. It is easy to implement and visits each element only once, without even buffering the document, but users may have to wait a long time before all the text appears.
+
+A better, though still sequential, approach renders all the **text first** and leaves rectangular **placeholders** for the images. It then downloads the images and draws them into those spaces. This approach is shown in `SingleThreadRenderer`.
+
+Downloading an image is mostly **waiting for I/O**, during which the CPU does little work. Sequential rendering can therefore **underutilize the CPU** and keep the user waiting longer than necessary. Splitting the work into **independent tasks** that run concurrently improves both CPU use and responsiveness.
+
+```java
+public class SingleThreadRenderer {
+    void renderPage(CharSequence source) {
+        renderText(source);
+        List<ImageData> imageData = new ArrayList<ImageData>();
+        for (ImageInfo imageInfo : scanForImageInfo(source))
+            imageData.add(imageInfo.downloadImage());
+        for (ImageData data : imageData)
+            renderImage(data);
+    }
+}
+```
+
+#### Result-Bearing Tasks: `Callable` and `Future`
 
 `Runnable.run` can't return a value or throw checked exceptions; it can only use side effects (logs, shared data). For deferred computations (database queries, network fetches, heavy calculations), use `Callable`, whose `call` returns a value and may throw. `Executors` can wrap `Runnable`, `PrivilegedAction` and others as a `Callable`.
 
@@ -853,8 +950,6 @@ protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) {
 ```
 
 **Safe publication** (Section 3.5): submitting a task safely publishes it to the executing thread, and setting a `Future`'s result safely publishes it to any thread that calls `get`.
-
-## Finding Exploitable Parallelism
 
 ### Page Renderer with `Future`
 
@@ -1051,7 +1146,7 @@ public List<TravelQuote> getRankedTravelQuotes(
 }
 ```
 
-## Summary
+### Summary
 
 - Structuring applications around tasks simplifies development and enables concurrency
 - `Executor` decouples submission from execution policy; prefer it to creating threads yourself
