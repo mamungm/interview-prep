@@ -7,8 +7,11 @@ html:
 
 # PDF of the whole site -> docs/_build/latex/*.pdf (needs XeLaTeX + Roboto + JetBrains Mono)
 pdf:
-	python -m sphinx -b latex docs docs/_build/latex -E -a
+	python -m sphinx -b latex docs docs/_build/latex -E -a $(SPHINXOPTS)
 	$(MAKE) -C docs/_build/latex
+	# Publish it next to the HTML, where the home page's download button looks.
+	mkdir -p docs/_build/html
+	cp docs/_build/latex/mydocs.pdf docs/_build/html/
 
 # Rebuild and serve on http://localhost:8000 when files change (needs: pip install sphinx-autobuild)
 live:

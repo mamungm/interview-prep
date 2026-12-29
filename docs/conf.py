@@ -1,6 +1,8 @@
 # Configuration for the Sphinx documentation build.
 # Edit the values marked CHANGE ME after creating your GitHub repository.
 
+import os
+
 project = "My Docs"                      # CHANGE ME
 author = "Your Name"                     # CHANGE ME
 copyright = "2026, Your Name"            # CHANGE ME
@@ -18,6 +20,10 @@ extensions = [
 
 myst_fence_as_directive = ["mermaid"]
 mermaid_fullscreen = False
+
+# CI only: browser options for the Mermaid CLI, which draws diagrams for the PDF.
+if os.environ.get("MERMAID_PUPPETEER_CONFIG"):
+    mermaid_params = ["-p", os.environ["MERMAID_PUPPETEER_CONFIG"]]
 
 # Draw diagrams at their natural size instead of stretching them to the page.
 mermaid_init_config = {
@@ -60,6 +66,27 @@ html_css_files = [
     "custom.css",     # wider main text column
     "d2l-look.css",   # d2l-en look and feel
 ]
+
+
+# ---- Home page download button ---------------------------------------------
+# The theme's ".pdf" button prints the current page. On the home page, make it
+# download the PDF of the whole site instead (built by `make pdf`).
+def _link_site_pdf(app, pagename, templatename, context, doctree):
+    if pagename != app.config.root_doc:
+        return
+    for group in context.get("header_buttons", []):
+        for button in group.get("buttons", []):
+            if button.get("label") == "download-pdf-button":
+                button["javascript"] = (
+                    "var a=document.createElement('a');"
+                    "a.href='mydocs.pdf';a.download='mydocs.pdf';a.click()"
+                )
+                button["tooltip"] = "Download the whole site as PDF"
+
+
+def setup(app):
+    # Priority above 500, so the theme has already added its buttons.
+    app.connect("html-page-context", _link_site_pdf, priority=900)
 
 
 # ---- PDF (LaTeX) -----------------------------------------------------------
