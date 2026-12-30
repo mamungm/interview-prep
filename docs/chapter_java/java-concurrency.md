@@ -70,6 +70,11 @@ Thread A: writes 6, returns 5
 Thread B: writes 6, returns 5   <-- duplicate value, one update lost
 ```
 
+Two calls were made, but `count` went up only once:
+
+- **Duplicate value:** both threads got 5
+- **Lost update:** `count` is 6 instead of 7
+
 **Fix:** allow only one thread in the method at a time.
 
 ```java
@@ -111,21 +116,15 @@ You may be writing multithreaded code without ever creating a thread.
 3. Think about safety, liveness and performance.
 4. Frameworks create threads for you.
 
-### Check yourself
-
-1. Why can two calls to `Counter.next()` return the same number?
-2. What is the difference between a safety failure and a liveness failure?
-3. Why must a servlet be thread-safe if you never start a thread?
-
----
-
-*Note added beyond the book (published 2006): Java 21 introduced virtual threads, which make the one-thread-per-request style far cheaper. The safety rules above still apply to them.*
+```{note}
+Java 21 introduced virtual threads, which make the one-thread-per-request style far cheaper. The safety rules above still apply to them.
+```
 
 ## Thread Safety
 
 Code is **thread-safe** if it behaves correctly when multiple threads run it, however their execution interleaves: no corrupted data, lost updates or unpredictable results.
 
-**Not thread-safe:**
+### Not thread-safe:
 
 Two threads, **A** and **B**, increment a shared `value` at nearly the same time.
 
@@ -141,8 +140,8 @@ public class Counter {
 
 ```mermaid
 flowchart LR
-    LA["A"] ~~~ A1["count → 9"] --> A2["9 + 1 → 10"] --> A3["count = 10"]
-    LB["B"] ~~~ S[" "] --> B1["count → 9"] --> B2["9 + 1 → 10"] --> B3["count = 10"]
+    LA["A"] ~~~ A1["count → 5"] --> A2["5 + 1 → 6"] --> A3["count = 6"]
+    LB["B"] ~~~ S[" "] --> B1["count → 5"] --> B2["5 + 1 → 6"] --> B3["count = 6"]
 
     classDef label fill:none,stroke:none,font-weight:bold
     classDef blank fill:none,stroke:none
@@ -150,21 +149,21 @@ flowchart LR
     class S blank
 ```
 
-## What happens
+**What happens**
 
-1. Thread A reads `count` as 9.
-2. Thread B also reads 9, before A has written its result.
-3. Both threads add 1 and get 10.
-4. Both write 10 back to `count`.
+1. Thread A reads `count` as 5.
+2. Thread B also reads 5, before A has written its result.
+3. Both threads add 1 and get 6.
+4. Both write 6 back to `count`.
 
-**Expected:** 11
-**Actual:** 10, so one update is lost.
+**Expected:** 7
+**Actual:** 6, so one update is lost.
 
-## Why
+**Why**
 
 `count++` looks like a single operation, but it is three: **read, modify, write**. Another thread can run between these steps.
 
-**Thread-safe:**
+### Thread-safe:
 
 ```java
 public class SafeCounter {
@@ -209,37 +208,7 @@ public class UnsafeCountingFactorizer implements Servlet {
 }
 ```
 
-### Race Conditions
-
-A race condition exists when correctness depends on the timing or interleaving of threads, i.e. on lucky timing. The most common type is **check-then-act**: a possibly stale observation decides what to do next.
-
-*Example:* two threads read the same value, increment it and write it back, so one update is lost.
-
-#### Race Condition in Lazy Initialization
-
-```java
-public class LazyInit {
-    private ExpensiveObject instance;
-
-    public ExpensiveObject getInstance() {
-        if (instance == null) {
-            instance = new ExpensiveObject(); // race condition
-        }
-        return instance;
-    }
-}
-```
-
-<details>
-<summary>Details</summary>
-
-Threads A and B call `getInstance` together. A sees `null` and creates an `ExpensiveObject`. Whether B also sees `null` depends on scheduling and on how long A takes to create the object and set the field. If B does, the two callers may get **different instances**, although `getInstance` should always return the same one.
-
-Race conditions don't always cause failure, since unlucky timing is also required, but the damage can be serious. If `LazyInit` creates an application-wide registry, multiple instances could lose registrations or give activities inconsistent views of the registered objects.
-
-</details>
-
-#### Fix for the Counting Factorizer: `AtomicLong`
+### Fix for the `CountingFactorizer`: `AtomicLong`
 
 `AtomicLong` provides atomic increment and read operations.
 
@@ -260,6 +229,47 @@ public class SafeCountingFactorizer implements Servlet {
 }
 ```
 
+### Race Condition in Lazy Initialization
+
+```java
+public class LazyInit {
+    private ExpensiveObject instance;
+
+    public ExpensiveObject getInstance() {
+        if (instance == null) {
+            instance = new ExpensiveObject(); // race condition
+        }
+        return instance;
+    }
+}
+```
+
+Threads A and B call `getInstance` together. A sees `null` and creates an `ExpensiveObject`. Whether B also sees `null` depends on scheduling and on how long A takes to create the object and set the field. If B does, the two callers may get **different instances**, although `getInstance` should always return the same one.
+
+Race conditions don't always cause failure, since unlucky timing is also required, but the damage can be serious. If `LazyInit` creates an application-wide registry, multiple instances could lose registrations or give activities inconsistent views of the registered objects.
+
+**Use double-checked locking** to fix the race condition in lazy initialization
+
+```java
+public class LazyInit {
+    private volatile ExpensiveObject instance;   // volatile is required
+
+    public ExpensiveObject getInstance() {
+        if (instance == null) {                  // 1st check: no lock
+            synchronized (this) {
+                if (instance == null) {          // 2nd check: with lock
+                    instance = new ExpensiveObject();
+                }
+            }
+        }
+        return instance;
+    }
+}
+```
+
+- **Second check:** two threads can both pass the first check. The second one stops the later thread from creating another object.
+- **volatile:** without it, a thread could see a reference to an object that isn't fully initialized.
+
 ## Locking
 
 ### Intrinsic Locks (`synchronized`)
@@ -277,15 +287,10 @@ synchronized (lock) {
 
 A `synchronized` method is shorthand for a block spanning the whole method, locked on the invoking object (static methods lock on the `Class` object).
 
-<details>
-<summary>Details</summary>
-
 - Every Java object can act as a lock, called an **intrinsic** or **monitor lock**.
-- The lock is acquired on entering the block and released on exit, whether normally or by exception. Entering a block or method guarded by it is the only way to acquire it.
+- The lock is acquired on entering the block and released on exit, whether **normally** or by **exception**. Entering a block or method guarded by it is the only way to acquire it.
 - It is a **mutex**: only one thread owns it at a time. If A wants a lock held by B, A blocks until B releases it, forever if B never does.
 - Blocks guarded by the same lock are therefore atomic with respect to each other: as in transactions, the statements appear to run as one indivisible unit.
-
-</details>
 
 ```java
 public class SynchronizedFactorizer implements Servlet {
@@ -343,6 +348,31 @@ public class Counter {
 
 - `synchronized`: simple mutual exclusion, with automatic release and concise syntax
 - `ReentrantLock`: timeouts, `tryLock()`, interruptible acquisition, fairness or separate `Condition` queues
+
+```java
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.TimeUnit;
+
+public class Counter {
+    private final ReentrantLock lock = new ReentrantLock();
+    private int count = 0;
+
+    public boolean increment() throws InterruptedException {
+        if (!lock.tryLock(1, TimeUnit.SECONDS)) {
+            return false;            // still busy after 1 second
+        }
+        try {
+            count++;
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+}
+```
+- Waits for 1 second, if it cannot acquire the lock then it returns false, acquires the lock otherwise and unlock inside `finally`
+- Unlock only if you got the lock. Calling unlock() without holding it throws IllegalMonitorStateException, which is why the try starts after the check.
+- Check the return value. If the caller ignores false, that increment is silently lost. If every increment must count, use lock() as in your original.
 
 ### Guarding State with Locks
 
