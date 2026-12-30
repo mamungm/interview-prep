@@ -46,7 +46,9 @@ Threads **share** memory (the heap) and file handles. Each thread has its **own*
 | **Liveness** | Something good never happens | Deadlock, starvation, livelock |
 | **Performance** | Good things happen too slowly | Context switching, synchronization cost |
 
-### Race condition example
+### Race condition
+
+A **race condition** happens when the result depends on the timing of threads that share changeable data.
 
 ```java
 class Counter {
@@ -76,7 +78,17 @@ synchronized int next() {
 }
 ```
 
-Without synchronization there is a second problem, **visibility**: one thread's change may not be seen by other threads, because the compiler and CPU may cache or reorder operations.
+Or use `AtomicInteger`:
+
+```java
+private final AtomicInteger count = new AtomicInteger();
+
+int next() {
+    return count.getAndIncrement();
+}
+```
+
+**Visibility:** without synchronization, one thread may not see another's change. Both fixes above solve this too. `volatile` solves only visibility, so `count++` stays unsafe.
 
 ### Threads are everywhere
 
