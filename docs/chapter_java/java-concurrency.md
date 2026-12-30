@@ -370,9 +370,9 @@ public class Counter {
     }
 }
 ```
-- Waits for 1 second, if it cannot acquire the lock then it returns false, acquires the lock otherwise and unlock inside `finally`
-- Unlock only if you got the lock. Calling unlock() without holding it throws IllegalMonitorStateException, which is why the try starts after the check.
-- Check the return value. If the caller ignores false, that increment is silently lost. If every increment must count, use lock() as in your original.
+- Waits for 1 second, if it cannot acquire the lock then it returns `false`, acquires the lock otherwise and unlock inside `finally`
+- Unlock only if you got the lock. Calling `unlock()` without holding it throws `IllegalMonitorStateException`, which is why the try starts after the check.
+- Check the return value. If the caller ignores `false`, that increment is silently lost. If every increment must count, use `lock()` as in your original.
 
 ### Guarding State with Locks
 
@@ -383,7 +383,7 @@ public class Counter {
 
 ### Liveness and Performance
 
-`CachedFactorizer` uses two short `synchronized` blocks: one for the check-then-act on the cache, one for updating the cached number and factors. The slow factoring runs outside the lock.
+`CachedFactorizer` uses two short `synchronized` blocks: one for the **check-then-act** on the cache, one for updating the cached number and factors. The slow factoring runs outside the lock.
 
 ```java
 @ThreadSafe
