@@ -589,7 +589,12 @@ Use `volatile` only when **all** of these hold:
 
 ## Immutability
 
-An immutable object's state cannot change after construction. It is **always thread-safe**, with invariants established by the constructor.
+An immutable object never changes once it is built. If nothing changes, threads have nothing to race over, so it is 
+**always thread-safe** and needs no locks.
+
+Think of a printed photo. Any number of people can look at it at once. To get a different picture, you print a new one.
+
+### Definition
 
 An object is immutable if:
 
@@ -597,7 +602,11 @@ An object is immutable if:
 2. All its fields are `final`
 3. It is properly constructed (`this` does not escape during construction)
 
+Its invariants are established once, by the constructor.
+
+```{note}
 `final` fields alone are not enough, because they can reference mutable objects.
+```
 
 ### Immutable Class Built from Mutable Objects
 
@@ -618,11 +627,74 @@ public final class ThreeStooges {
 }
 ```
 
-An immutable **object** differs from an immutable **reference**: you can still update state by replacing the object with a new instance.
+The `HashSet` *can* be changed, but **nobody is able to change it**:
 
-### Final Fields
+- The set is `private`, so outside code cannot reach it.
+- It is filled only in the constructor.
+- No method adds or removes names, or hands the set out.
+- The class is `final`, so a subclass cannot add changeable state.
 
-Final fields can't be reassigned (though referenced mutable objects can change). Under the Java Memory Model they also provide **initialization safety**, so immutable objects can be shared without synchronization.
+What matters is whether the object's visible state can change, not whether everything inside it is an immutable type.
+
+#### How each rule breaks
+
+##### No changes after construction
+
+```java
+public Set<String> getStooges() { return stooges; }   // BROKEN
+```
+
+A caller can now run `getStooges().add("Shemp")`. Return `Set.copyOf(stooges)` instead.
+
+##### Fields are `final`
+
+`final` means the field always points to the same object. It does **not** freeze that object, so `final` fields alone are not enough.
+
+```java
+private final Set<String> stooges = new HashSet<>();
+
+stooges = new HashSet<>();   // compile error: cannot repoint
+stooges.add("Shemp");        // allowed: the set itself changes
+```
+
+`final` also helps with threading: once the constructor finishes properly, other threads see the field correctly without synchronization.
+
+##### `this` does not escape during construction
+
+```java
+public ThreeStooges(Registry registry) {
+    registry.register(this);   // BROKEN: others can see a half-built object
+    stooges.add("Moe");
+}
+```
+
+Another thread could call `isStooge("Moe")` before "Moe" has been added.
+
+### Immutable object vs. immutable reference
+
+The *object* never changes, but a *variable* can be moved to point at a new one.
+
+```java
+import java.util.Set;
+
+record Team(Set<String> members) {
+    Team { members = Set.copyOf(members); }   // private unchangeable copy
+}
+
+class TeamHolder {
+    private volatile Team team = new Team(Set.of("Moe", "Larry"));
+
+    Team get() { return team; }
+
+    void replace(Set<String> names) {
+        team = new Team(names);   // swap in a new object
+    }
+}
+```
+
+A thread sees either the old team or the new one, never a half-updated one. `volatile` makes sure readers see the swap.
+
+This works because `replace` does not depend on the old value. If the new team were built **from** the old one (such as adding a member), two threads could overwrite each other's update. Use a lock or `AtomicReference.updateAndGet` in that case.
 
 ### Immutable Holder with `volatile`
 
