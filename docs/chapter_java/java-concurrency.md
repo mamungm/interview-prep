@@ -381,9 +381,32 @@ public class Counter {
 - A common convention: encapsulate mutable state in an object and synchronize every access on its intrinsic lock.
 - All variables in one invariant must be guarded by the **same** lock.
 
+```java
+// BROKEN: the write is locked, the read is not
+class BrokenCounter {
+    private long count;
+
+    public synchronized void increment() { count++; }
+    public long get() { return count; }   // may see a stale value
+}
+
+// CORRECT: both use the same lock
+class SafeCounter {
+    private long count;   // guarded by "this"
+
+    public synchronized void increment() { count++; }
+    public synchronized long get() { return count; }
+}
+```
+
 ### Liveness and Performance
 
-`CachedFactorizer` uses two short `synchronized` blocks: one for the **check-then-act** on the cache, one for updating the cached number and factors. The slow factoring runs outside the lock.
+`CachedFactorizer` uses two short `synchronized` blocks: one for the **check-then-act** on the cache, one for updating 
+the cached number and factors. The slow factoring runs outside the lock.
+
+It stays thread-safe by locking only while it touches shared state, not while it does the slow work.
+The shared state is `lastNumber`, `lastFactors`, `hits` and `cacheHits`, all guarded by `this`. `i` and `factors` are 
+local variables, so each thread has its own and they need no lock.
 
 ```java
 @ThreadSafe
@@ -458,6 +481,27 @@ This may print 42, but it may also:
 Operations need not happen in program order, as long as the thread doing them can't tell, even if other threads can.
 
 **Fix:** always synchronize properly when sharing data across threads.
+
+```java
+public class Visibility {
+    private static volatile boolean ready;
+    private static int number;
+
+    private static class ReaderThread extends Thread {
+        public void run() {
+            while (!ready)
+                Thread.yield();
+            System.out.println(number);
+        }
+    }
+
+    public static void main(String[] args) {
+        new ReaderThread().start();
+        number = 42;
+        ready = true;
+    }
+}
+```
 
 ### Stale Data
 
