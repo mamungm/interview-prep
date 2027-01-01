@@ -820,7 +820,8 @@ The core problem: only the request rate limits thread creation, so heavy traffic
 
 Tasks are logical units of work; threads run them asynchronously. Sequential execution gives poor responsiveness and throughput, while thread-per-task gives poor resource management.
 
-Just as bounded queues protect memory, thread pools bound threads. The primary abstraction for task execution in Java is not `Thread` but `Executor`:
+Just as bounded queues protect memory, thread pools bound threads. Thread pools offer the same benefit for thread management, and `java.util.concurrent` provides a flexible thread
+pool implementation as part of the `Executor` framework. The primary abstraction for task execution in Java is not `Thread` but `Executor`:
 
 ```java
 public interface Executor {
@@ -836,6 +837,11 @@ public interface Executor {
 - Follows the **producer-consumer** pattern: submitters produce work, executing threads consume it
 
 ### Web Server Using Executor
+
+Using an `Executor` makes it easy to build a web server. `TaskExecutionWebServer` replaces manual thread creation 
+with a fixed pool of 100 threads.
+
+The main benefit is that **submitting a task is separated from executing it**.
 
 ```java
 public class TaskExecutionWebServer {
@@ -872,7 +878,8 @@ public class WithinThreadExecutor implements Executor {
 
 ### Execution Policies
 
-An execution policy defines the "what, where, when and how" of execution:
+The value of decoupling submission from execution is that it lets you easily specify, and subsequently change without
+great difficulty, the execution policy for a given class of tasks. An execution policy defines the "what, where, when and how" of execution:
 
 1. Which thread runs a task?
 2. In what order (FIFO, LIFO, priority)?
@@ -906,7 +913,9 @@ A thread pool is a set of reusable worker threads bound to a work queue. Each wo
 
 The fixed and cached factories are backed by `ThreadPoolExecutor`, which you can also configure directly.
 
-**Caveat: a bounded pool is not a bounded queue.** `newFixedThreadPool` uses an unbounded queue, so sustained overload can still exhaust memory. In production, consider a bounded queue with a rejection policy:
+Moving from one thread per task to a thread pool makes the web server much more stable. It no longer fails under heavy load and 
+degrades more gracefully, because it doesn't create thousands of threads competing for CPU and memory. Using an `Executor` also 
+makes it far easier to add tuning, monitoring, logging and error reporting.
 
 ```java
 ExecutorService exec = new ThreadPoolExecutor(
@@ -915,6 +924,25 @@ ExecutorService exec = new ThreadPoolExecutor(
         new ArrayBlockingQueue<>(1000),
         new ThreadPoolExecutor.CallerRunsPolicy()); // submitter runs the task when full
 ```
+
+**Constructor arguments**
+
+| Argument | Parameter | Meaning |
+|---|---|---|
+| `100` | `corePoolSize` | Threads the pool keeps once they've been created |
+| `100` | `maximumPoolSize` | Upper limit on threads. Same as core, so the pool is fixed-size |
+| `0L, TimeUnit.MILLISECONDS` | `keepAliveTime`, `unit` | Idle time allowed for threads above the core size. No effect here |
+| `new ArrayBlockingQueue<>(1000)` | `workQueue` | Holds at most 1000 waiting tasks |
+| `CallerRunsPolicy()` | `handler` | What to do when threads and queue are all full |
+
+**How a task is handled**
+
+When you call `exec.execute(task)`:
+
+1. If fewer than 100 threads exist, a new thread is started to run the task.
+2. Otherwise, the task is added to the queue.
+3. If the queue is full, the pool adds threads up to the maximum (already reached here).
+4. The task is then rejected, and `CallerRunsPolicy` makes the submitting thread run it.
 
 ### Executor Lifecycle
 
@@ -975,34 +1003,81 @@ class LifecycleWebServer {
 
 **Caveats:**
 
-- `stop()` doesn't unblock `socket.accept()`, so the loop exits only after another connection arrives. Fix: close the server socket in `stop()` and handle the `SocketException`.
+- `stop()` doesn't unblock `socket.accept()`, so the loop exits only after another connection arrives. **Fix:** close the server socket in `stop()` and handle the `SocketException`.
 - `shutdownNow()` can't force threads to stop; tasks must respond to interruption.
 - Since Java 19, `ExecutorService` is `AutoCloseable`, so try-with-resources shuts it down and waits.
 
+Updated implementation
+
+```java
+class LifecycleWebServer {
+    private final ExecutorService exec = ...;
+    private final ServerSocket socket;
+
+    LifecycleWebServer() throws IOException {
+        socket = new ServerSocket(80);
+    }
+
+    public void start() throws IOException {
+        while (!exec.isShutdown()) {
+            try {
+                Socket conn = socket.accept();
+                try {
+                    exec.execute(() -> handleRequest(conn));
+                } catch (RejectedExecutionException e) {
+                    conn.close();   // no task will handle it, so close it here
+                    if (!exec.isShutdown())
+                        log("task submission rejected", e);
+                }
+            } catch (SocketException e) {
+                if (!exec.isShutdown())
+                    throw e;        // a real error, not our shutdown
+            }
+        }
+    }
+
+    public void stop() {
+        exec.shutdown();            // first, so start() sees the shutdown
+        try {
+            socket.close();         // then unblock accept()
+        } catch (IOException e) {
+            log("error closing server socket", e);
+        }
+    }
+
+    void handleRequest(Socket connection) {
+        Request req = readRequest(connection);
+        if (isShutdownRequest(req))
+            stop();
+        else
+            dispatchRequest(req);
+    }
+}
+```
+
 ### Delayed and Periodic Tasks
 
-- **`Timer`:** runs **deferred** and **periodic** tasks, but has drawbacks.
-- **Replacement:** use `ScheduledThreadPoolExecutor` instead.
-- **How to create it:**
-  - its constructor
-  - the `newScheduledThreadPool` factory method
+The `Timer` manages the execution of deferred ("run this task in 100 ms") and periodic ("run this task every 10
+ms") tasks. However, `Timer` has some drawbacks, and `ScheduledThreadPoolExecutor` should be thought of as its
+replacement.
 
-**Timer's Single-Thread Limitation**
+**`Timer`'s Single-Thread Limitation**
 
-- **Cause:** `Timer` uses **one thread** for all tasks, so a slow task can upset the timing of others.
-- **Example:** a task due every 10 ms is held up by a 40 ms task. The result depends on its scheduling:
-  - **Fixed rate:** it runs 4 times in quick succession.
-  - **Fixed delay:** it misses 4 runs.
-- **Solution:** scheduled thread pools can use **multiple threads** for deferred and periodic tasks.
+A `Timer` creates only a single thread for executing timer tasks. If a timer task takes too long to run, the timing accuracy
+of other `TimerTasks` can suffer. If a recurring `TimerTask` is scheduled to run every 10 ms and another Timer-Task takes
+40 ms to run, the recurring task either gets called four times in rapid succession after the long‐running task completes, 
+or "misses" four invocations completely.
+
+Scheduled thread pools address this limitation by letting you provide multiple threads for executing deferred and periodic tasks.
 
 **Timer's Exception Problem**
 
-- **Cause:** `Timer` does not catch **unchecked exceptions** thrown by a `TimerTask`.
-- **Effect:** the timer thread **terminates** and is not restarted. `Timer` wrongly assumes it was cancelled.
-- **Result:**
-  - scheduled tasks that have not run yet never run
-  - new tasks cannot be scheduled
-- **Name:** this is called **thread leakage** (see Section 7.3 for ways to avoid it).
+Another problem with `Timer` is that it behaves poorly if a `TimerTask` throws an unchecked exception. The Timer thread
+doesn't catch the exception, so an unchecked exception thrown from a `TimerTask` terminates the timer thread. `Timer`
+also doesn't resurrect the thread in this situation; instead, it erroneously assumes the entire `Timer` was cancelled.
+
+In this case, `TimerTask`s that are already scheduled but not yet executed are never run, and new tasks cannot be scheduled.
+This problem is called "thread leakage".
 
 **The `OutOfTime` Example**
 
